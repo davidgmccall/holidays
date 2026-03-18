@@ -216,3 +216,7 @@ config/test/*.hol
 config/test/*.bak
 *.desktop
 copy_to*
+
+# too  big
+config/halloween-videos.hol
+config/new_year.hol
