@@ -1,0 +1,113 @@
+# Define the __all__ variable
+__all__ = [
+    "Fader",
+    "FadeIn",
+    "FadeOut",
+    "Random",
+    "Scroller",
+    "ScrollInEast",
+    "ScrollInWest",
+    "ScrollInNorth",
+    "ScrollInNorthWest",
+    "ScrollInNorthEast",
+    "ScrollInSouth",
+    "ScrollInSouthWest",
+    "ScrollInSouthEast",
+    "ScrollOutEast",
+    "ScrollOutWest",
+    "ScrollOutNorth",
+    "ScrollOutNorthWest",
+    "ScrollOutNorthEast",
+    "ScrollOutSouth",
+    "ScrollOutSouthWest",
+    "ScrollOutSouthEast",
+    "Snow",
+    "Spiral",
+    "Transition",
+    "Zoomer",
+    "ZoomIn",
+    "ZoomOut",
+    "transIns",
+    "transOuts",
+]
+
+from global_vars import Vars
+from transition.fade_in import FadeIn
+from transition.fade_out import FadeOut
+from transition.fader import Fader
+from transition.random import Random
+from transition.scroll_in_east import ScrollInEast
+from transition.scroll_in_north import ScrollInNorth
+from transition.scroll_in_north_east import ScrollInNorthEast
+from transition.scroll_in_north_west import ScrollInNorthWest
+from transition.scroll_in_south import ScrollInSouth
+from transition.scroll_in_south_east import ScrollInSouthEast
+from transition.scroll_in_south_west import ScrollInSouthWest
+from transition.scroll_in_west import ScrollInWest
+from transition.scroll_out_east import ScrollOutEast
+from transition.scroll_out_north import ScrollOutNorth
+from transition.scroll_out_north_east import ScrollOutNorthEast
+from transition.scroll_out_north_west import ScrollOutNorthWest
+from transition.scroll_out_south import ScrollOutSouth
+from transition.scroll_out_south_east import ScrollOutSouthEast
+from transition.scroll_out_south_west import ScrollOutSouthWest
+from transition.scroll_out_west import ScrollOutWest
+from transition.scroller import Scroller
+from transition.snow import Snow
+from transition.spiral import Spiral
+from transition.transition import Transition
+from transition.zoom_in import ZoomIn
+from transition.zoom_out import ZoomOut
+from transition.zoomer import Zoomer
+
+transIns = [
+    Transition(name="No In"),
+    FadeIn(),
+    ZoomIn(),
+    ScrollInEast(),
+    ScrollInWest(),
+    ScrollInNorth(),
+    ScrollInSouth(),
+    ScrollInNorthWest(),
+    ScrollInNorthEast(),
+    ScrollInSouthWest(),
+    ScrollInSouthEast(),
+    Random(direction=Vars.TRANSITION_IN),
+    Spiral(
+        direction=Vars.TRANSITION_IN,
+        spiralDirection=Vars.TRANSITION_IN,
+        name="Spiral In",
+    ),
+    Spiral(
+        direction=Vars.TRANSITION_IN,
+        spiralDirection=Vars.TRANSITION_OUT,
+        name="Spiral Out",
+    ),
+    Snow(),
+]
+
+transOuts = [
+    Transition(name="No Out"),
+    FadeOut(),
+    ZoomOut(),
+    ScrollOutWest(),
+    ScrollOutEast(),
+    ScrollOutSouth(),
+    ScrollOutNorth(),
+    ScrollOutSouthEast(),
+    ScrollOutSouthWest(),
+    ScrollOutNorthEast(),
+    ScrollOutNorthWest(),
+    Random(direction=Vars.TRANSITION_OUT),
+    Spiral(
+        direction=Vars.TRANSITION_OUT,
+        spiralDirection=Vars.TRANSITION_IN,
+        name="Spiral In",
+    ),
+    Spiral(
+        direction=Vars.TRANSITION_OUT,
+        spiralDirection=Vars.TRANSITION_OUT,
+        name="Spiral Out",
+    ),
+    Snow(),
+]

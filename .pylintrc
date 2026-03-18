@@ -1,2 +1,2 @@
 [MESSAGES CONTROL]
-disable=missing-class-docstring, missing-function-docstring, missing-module-docstring, redefined-outer-name, too-many-branches
+disable=R0801, bare-except, consider-using-f-string, consider-using-generator, global-statement, invalid-name, line-too-long, missing-class-docstring, missing-function-docstring, missing-module-docstring, redefined-outer-name, superfluous-parens, too-few-public-methods, too-many-arguments, too-many-branches, too-many-function-args, too-many-instance-attributes, too-many-lines, too-many-locals, too-many-nested-blocks, too-many-positional-arguments, too-many-public-methods, too-many-return-statements, too-many-statements

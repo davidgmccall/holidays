@@ -1,0 +1,15 @@
+[
+  {
+    "type": "TextDisplayElement",
+    "duration": 1,
+    "adjYText": 0,
+    "adjHeightText": 0,
+    "foregroundColor": "#FFFFFF",
+    "backgroundColor": "#000000",
+    "antiAliasing": "false",
+    "fontIndex": 0,
+    "transIn": null,
+    "transOut": null,
+    "text": ""
+  }
+]

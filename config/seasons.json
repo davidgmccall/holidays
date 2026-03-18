@@ -1,0 +1,254 @@
+{
+  "#local or full path": "# holiday date information: dates: array of dates, days: integer number of days, increment: integer days, actual: date if holiday is not dates",
+  "address.hol": {
+    "dates": [
+      "default"
+    ],
+    "dates#": "use default for any non-holidays"
+  },
+  "chinese_new_year.hol": {
+    "dates": [
+      "2022/02/01",
+      "2023/01/22",
+      "2024/02/10",
+      "2025/01/29",
+      "2026/02/17",
+      "2027/02/06",
+      "2028/01/26",
+      "2029/02/13",
+      "2030/02/02",
+      "2031/02/23",
+      "2032/02/11",
+      "2033/01/31",
+      "2034/02/19",
+      "2035/02/08",
+      "2036/01/28",
+      "2037/02/15",
+      "2038/02/04",
+      "2039/01/24",
+      "2040/02/12",
+      "2041/02/01",
+      "2042/01/22",
+      "2043/02/10",
+      "2044/01/30",
+      "2045/02/17",
+      "2046/02/06",
+      "2047/01/26",
+      "2048/02/14",
+      "2049/02/02"
+    ],
+    "dates#": "Since different every year due to lunar calendar, include year and date",
+    "days": 5,
+    "days#": "start on date and end 5 days later"
+  },
+  "christmas.hol": {
+    "actual": "12/30",
+    "actual#": "Use when dates is not the actual holiday date",
+    "dates": [
+      "12/30"
+    ],
+    "dates#": "stop just before new years",
+    "days": -35,
+    "days#": "start just after thanksgiving"
+  },
+  "cincodemayo.hol": {
+    "dates": [
+      "5/5"
+    ],
+    "days": -1,
+    "days#": "start day before"
+  },
+  "daylight_begin.hol": {
+    "dates": [
+      "2nd Sunday of March"
+    ],
+    "days": -1,
+    "days#": "start day before"
+  },
+  "daylight_end.hol": {
+    "dates": [
+      "1st Sunday in November"
+    ],
+    "days": -1,
+    "days#": "start day before"
+  },
+  "easter.hol": {
+    "dates": [
+      "2026/4/5",
+      "2027/3/28",
+      "2028/4/16",
+      "2029/4/1",
+      "2030/4/21",
+      "2031/4/13",
+      "2032/3/28",
+      "2033/4/17",
+      "2034/4/9",
+      "2035/3/25",
+      "2036/4/13",
+      "2037/4/5",
+      "2038/4/25",
+      "2039/4/10",
+      "2040/4/1",
+      "2041/4/21",
+      "2042/4/6",
+      "2043/3/29",
+      "2044/4/17",
+      "2045/4/9",
+      "2046/3/25",
+      "2047/4/14",
+      "2048/4/5",
+      "2049/4/18"
+    ],
+    "dates#": "Different every year, so use list of dates",
+    "days": -5,
+    "days#": "start 5 days before"
+  },
+  "fathersday.hol": {
+    "dates": [
+      "3rd Sunday of June"
+    ],
+    "days": -7,
+    "days#": "start 7 days before"
+  },
+  "groundhog.hol": {
+    "dates": [
+      "2/2"
+    ],
+    "days": 0,
+    "days#": "only on the date"
+  },
+  "halloween-images.hol": {
+    "dates": [
+      "10/30"
+    ],
+    "days": -28,
+    "days#": "start of the month every other day",
+    "increment": 2,
+    "increment#": "every other day"
+  },
+  "halloween-videos.hol": {
+    "dates": [
+      "10/31"
+    ],
+    "days": -30,
+    "days#": "start of the month every other day",
+    "increment": 2,
+    "increment#": "every other day"
+  },
+  "hanukkah.hol": {
+    "dates": [
+      "2026/12/04",
+      "2027/12/24",
+      "2028/12/12",
+      "2029/12/01",
+      "2030/12/20",
+      "2031/12/10",
+      "2032/11/28",
+      "2033/12/17",
+      "2034/12/07",
+      "2035/12/26",
+      "2036/12/14",
+      "2037/12/04",
+      "2038/12/24",
+      "2039/12/13",
+      "2040/12/02",
+      "2041/12/21",
+      "2042/12/11",
+      "2043/11/30"
+    ],
+    "dates#": "Different every year, so use list of dates",
+    "days": 0,
+    "days#": "only on the date"
+  },
+  "independence.hol": {
+    "dates": [
+      "7/4"
+    ],
+    "days": -3,
+    "days#": "start 3 days before"
+  },
+  "kwanzaa.hol": {
+    "dates": [
+      "12/26"
+    ],
+    "days": 0,
+    "days#": "only on the date"
+  },
+  "labor.hol": {
+    "dates": [
+      "1st Monday of September"
+    ],
+    "days": -3,
+    "days#": "start 3 days before"
+  },
+  "memorial.hol": {
+    "dates": [
+      "Last Monday in May"
+    ],
+    "days": -3,
+    "days#": "start 3 days before"
+  },
+  "mlk.hol": {
+    "dates": [
+      "3rd Monday in January"
+    ],
+    "days": 0,
+    "days#": "only on the date"
+  },
+  "mothersday.hol": {
+    "dates": [
+      "2nd Sunday of May"
+    ],
+    "days": -7,
+    "days#": "start week before"
+  },
+  "new_year.hol": {
+    "dates": [
+      "1/1"
+    ],
+    "days": -1,
+    "days#": "start day before"
+  },
+  "presidents.hol": {
+    "dates": [
+      "3rd Monday of February"
+    ],
+    "days": -2,
+    "days#": "start 2 days before"
+  },
+  "stpatricks.hol": {
+    "dates": [
+      "3/17"
+    ],
+    "days": -14,
+    "days#": "start 2 weeks before"
+  },
+  "tax.hol": {
+    "dates": [
+      "4/15"
+    ],
+    "days": -1,
+    "days#": "start day before"
+  },
+  "thanksgiving.hol": {
+    "dates": [
+      "4th Thursday in November"
+    ],
+    "days": -22,
+    "days#": "start near beginning of month"
+  },
+  "valentines.hol": {
+    "dates": [
+      "2/14"
+    ],
+    "days": -13,
+    "days#": "start 2 weeks before"
+  },
+  "veterans.hol": {
+    "dates": [
+      "11/11"
+    ],
+    "days": -1,
+    "days#": "start day before"
+  }
+}
