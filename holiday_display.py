@@ -277,16 +277,6 @@ def main(argv=None):
 
     Vars.PROPERORIENTATION = Vars.SCREEN_Y_HEIGHT > Vars.SCREEN_X_WIDTH
 
-    if fullscreen and Vars.PROPERORIENTATION:
-        root.attributes("-fullscreen", True)
-        root.overrideredirect(1)
-        # keys are not recognized when in full screen
-        # so quit when click any place witht the mouse
-        root.bind("<Button-1>", root.fullscreenClick)
-    elif fullscreen and not Vars.PROPERORIENTATION:
-        fullscreen = False
-        print("WARN: Fullscreen not enabled since invalid screen orientation")
-
     root.resizable(True, True)
     root.geometry(f"{dw * 2 + 18}x{dh + 14}{pos}")
     prog = Display(
@@ -299,6 +289,16 @@ def main(argv=None):
         seasons=seasons,
         syncer=syncer,
     )
+
+    if fullscreen and Vars.PROPERORIENTATION:
+        root.attributes("-fullscreen", True)
+        root.overrideredirect(1)
+        # keys are not recognized when in full screen
+        # so quit when click any place witht the mouse
+        root.bind("<Button-1>", prog.fullscreenClick)
+    elif fullscreen and not Vars.PROPERORIENTATION:
+        fullscreen = False
+        print("WARN: Fullscreen not enabled since invalid screen orientation")
 
     prog.openFile(holFileName)
 
