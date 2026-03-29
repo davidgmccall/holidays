@@ -96,14 +96,14 @@ class HolidayDates(RootModel[dict[str, HolidayDate | str]]):
 
 
 class Seasons:
-    def __init__(self, season_path):
+    def __init__(self, season_path, start=None, num=None):
         self.full_season_path = os.path.abspath(season_path)
         self.month_day_path_dict = {}
         with open(season_path, "rb") as season_file:
             holiday_dates = HolidayDates.model_validate(json.load(season_file))
             self._parse(holiday_dates)
 
-        self.print()
+        self.print(start=start,num=num)
 
     def _parse(self, holiday_dates, year=datetime.now().year):
         date_path_tuples = []
@@ -174,7 +174,12 @@ class Seasons:
 
         return file_name
 
-    def print(self, year=datetime.now().year):
+    def print(self, year=datetime.now().year, start=parser.parse(f"{datetime.now().year}/1/1"), num=365):
+        ret_string=""
+        if start is None:
+            start=parser.parse(f"{datetime.now().year}/1/1")
+        if num is None:
+            num=365
         easter_dates = [
             "2026/4/5",
             "2027/3/28",
@@ -313,18 +318,36 @@ class Seasons:
 
         date = parser.parse(f"{year}/1/1")
         last_filename = ""
+        num_printed = 0
         while date.year <= year:
             name = dates_to_names.get(date, "")
             md = date.strftime("%m/%d")
             filename = self.get_file_name(md)
-            if filename != last_filename or name != "":
-                print(f"{name:>16s} {md}: {self.get_file_name(md)}")
 
-            last_filename = filename
+            if date >= start:
+                if filename != last_filename or name != "":
+                    num_printed += 1
+                    if num_printed <= num:
+                        line=f"{name:>16s} {md}: {self.get_file_name(md)}"
+                        ret_string+=f"{line}\n"
+                        print(line)
+
+                last_filename = filename
+
             date += timedelta(days=1)
 
+        return ret_string
 
 if __name__ == "__main__":
-    Seasons(sys.argv[1])
+    config = sys.argv[1]
+    if len(sys.argv)>2:
+        start=parser.parse(sys.argv[2])
+    else:
+        start=parser.parse(f"{datetime.now().year}/1/1")  
+    if len(sys.argv)>3:
+        num=int(sys.argv[3])
+    else:
+        num=365
+    Seasons(sys.argv[1],start,num)
 
     sys.exit()
