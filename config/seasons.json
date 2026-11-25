@@ -42,7 +42,7 @@
     "days#": "start on date and end 5 days later"
   },
   "christmas.hol": {
-    "actual": "12/30",
+    "actual": "12/25",
     "actual#": "Use when dates is not the actual holiday date",
     "dates": [
       "12/30"
@@ -118,6 +118,7 @@
     "days#": "only on the date"
   },
   "halloween-images.hol": {
+    "actual": "10/31",
     "dates": [
       "10/30"
     ],

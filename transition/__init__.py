@@ -22,6 +22,11 @@ __all__ = [
     "ScrollOutSouthWest",
     "ScrollOutSouthEast",
     "Snow",
+    "AutumnLeaves",
+    "Hearts",
+    "Shamrocks",
+    "Petals",
+    "Ornaments",
     "Spiral",
     "Transition",
     "Zoomer",
@@ -54,6 +59,8 @@ from transition.scroll_out_south_west import ScrollOutSouthWest
 from transition.scroll_out_west import ScrollOutWest
 from transition.scroller import Scroller
 from transition.snow import Snow
+from transition.autumn_leaves import AutumnLeaves
+from transition.seasonal_particles import Hearts, Shamrocks, Petals, Ornaments
 from transition.spiral import Spiral
 from transition.transition import Transition
 from transition.zoom_in import ZoomIn
@@ -84,6 +91,11 @@ transIns = [
         name="Spiral Out",
     ),
     Snow(),
+    AutumnLeaves(),
+    Hearts(),
+    Shamrocks(),
+    Petals(),
+    Ornaments(),
 ]
 
 transOuts = [
@@ -110,4 +122,9 @@ transOuts = [
         name="Spiral Out",
     ),
     Snow(),
+    AutumnLeaves(direction=Vars.TRANSITION_OUT),
+    Hearts(direction=Vars.TRANSITION_OUT),
+    Shamrocks(direction=Vars.TRANSITION_OUT),
+    Petals(direction=Vars.TRANSITION_OUT),
+    Ornaments(direction=Vars.TRANSITION_OUT),
 ]

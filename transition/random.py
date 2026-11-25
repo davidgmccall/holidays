@@ -26,9 +26,6 @@ class Random(Transition):
         )
         self.__pixels = []
 
-    def __getstate__(self):
-        return Transition.__getstate__(self)
-
     def __setstate__(self, value):
         Transition.__setstate__(self, value)
         self.__pixels = []
@@ -50,58 +47,38 @@ class Random(Transition):
             revel = len(self.__pixels) * self.step // self.steps
 
             if self.useOther and otherImage is not None:
-                retImage = otherImage.copy().convert("RGBA")
-                overlay = image.copy().convert("RGBA")
+                retImage = self._prepareRGBAImage(otherImage)
+                overlay = self._prepareRGBAImage(image)
                 rectColor = background + (0,)
             else:
-                retImage = image.copy().convert("RGBA")
-                overlay = Image.new("RGBA", image.size, background + (0,))
+                retImage = self._prepareRGBAImage(image)
+                overlay = self._fitDisplayImage(
+                    Image.new("RGBA", image.size, background + (0,))
+                )
                 rectColor = background + (255,)
-
-            if retImage.size != (Vars.DISPLAY_X_WIDTH, Vars.DISPLAY_Y_HEIGHT):
-                retImage = retImage.resize(
-                    (Vars.DISPLAY_X_WIDTH, Vars.DISPLAY_Y_HEIGHT),
-                    Image.NEAREST,  # pylint: disable=no-member
-                )
-
-            if overlay.size != (Vars.DISPLAY_X_WIDTH, Vars.DISPLAY_Y_HEIGHT):
-                overlay = overlay.resize(
-                    (Vars.DISPLAY_X_WIDTH, Vars.DISPLAY_Y_HEIGHT),
-                    Image.NEAREST,  # pylint: disable=no-member
-                )
 
             draw = ImageDraw.Draw(overlay)
 
-            count = 0
-            for p in self.__pixels:
-                if count >= revel:
-                    if self.direction == Vars.TRANSITION_IN:
-                        draw.rectangle(
-                            [
-                                p,
-                                (
-                                    p[0] + Vars.GRID_X_STEP_WIDTH,
-                                    p[1] + Vars.GRID_Y_STEP_HEIGHT,
-                                ),
-                            ],
-                            outline=rectColor,
-                            fill=rectColor,
-                        )
-                else:
-                    if self.direction == Vars.TRANSITION_OUT:
-                        draw.rectangle(
-                            [
-                                p,
-                                (
-                                    p[0] + Vars.GRID_X_STEP_WIDTH,
-                                    p[1] + Vars.GRID_Y_STEP_HEIGHT,
-                                ),
-                            ],
-                            outline=rectColor,
-                            fill=rectColor,
-                        )
+            boundary = max(0, revel)
+            if self.direction == Vars.TRANSITION_IN:
+                pixels = self.__pixels[boundary:]
+            elif self.direction == Vars.TRANSITION_OUT:
+                pixels = self.__pixels[:boundary]
+            else:
+                pixels = ()
 
-                count += 1
+            for p in pixels:
+                draw.rectangle(
+                    [
+                        p,
+                        (
+                            p[0] + Vars.GRID_X_STEP_WIDTH,
+                            p[1] + Vars.GRID_Y_STEP_HEIGHT,
+                        ),
+                    ],
+                    outline=rectColor,
+                    fill=rectColor,
+                )
 
             retImage = Image.alpha_composite(retImage, overlay)
             return retImage

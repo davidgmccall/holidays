@@ -1,8 +1,9 @@
-from datetime import datetime
+from time_utils import utc_now
 
 
 class Vars:
-    START_TIMESTAMP = datetime.now()
+    START_TIMESTAMP = utc_now()
+    PUSHOVER_ENABLED = True
     REBOOT_DAYS = 3
     REBOOT_HOUR = 4
 

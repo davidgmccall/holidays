@@ -1,12 +1,12 @@
 #! /usr/bin/env python3
-import math
+from bisect import bisect_left
 import os
 import re
 import socket
 import sys
 from tkinter import Tk
 
-import pushover
+from seasonal_scheduler import pushover
 
 # just to get individual screen sizes
 from PySide6.QtGui import QGuiApplication  # pylint: disable=no-name-in-module
@@ -18,23 +18,34 @@ from regexp import RegexEqual
 from seasons import Seasons
 from syncer import Syncer
 
+__version__ = "1.0.1"
+
 try:
     import gpiozero  # pylint: disable=unused-import,import-error
 
     Vars.SIMULATE = False
-except:
+except Exception:
     Vars.SIMULATE = True
+
+
+def _grid_factor(height, width, minimum):
+    """Choose the smallest common factor at least minimum, or the largest."""
+    factors = cf(height, width)
+    return factors[min(bisect_left(factors, minimum), len(factors) - 1)]
 
 
 def main(argv=None):
     if argv is None:
         argv = sys.argv
 
+    print(f"Holiday Display version {__version__}", flush=True)
     root = Tk()
 
     # defaults
+    Vars.PUSHOVER_ENABLED = pushover is not None
     seasonPath = None
     holFileName = None
+    holActual = None
     images = []
     videos = []
 
@@ -76,6 +87,8 @@ def main(argv=None):
         if not firstArg:
             if re.match("^-*h(e(l(p)?)?)?$", arg) and not re.match(r".*\.hol$", arg):
                 showHelp = True
+            elif arg in ("--no-pushover", "no-pushover", "nopushover"):
+                Vars.PUSHOVER_ENABLED = False
             elif re.match("^-*fu(l(l(s(c(r(e(e(n)?)?)?)?)?)?)?)?$", arg):
                 fullscreen = True
             elif re.match("^-*an(i(m(a(t(e)?)?)?)?)?$", arg):
@@ -158,23 +171,10 @@ def main(argv=None):
         while gcd < minGCD and deduction < maxDeduction:
             dh = int(Vars.SCREEN_Y_HEIGHT) - deduction
             dw = int(9 / 16 * dh / 20) * 20
-            gcd = math.gcd(dh, dw)
             deduction += 1
-
-            factors = cf(dh, dw)
-            gcd = factors[-1]
-            for f in reversed(factors):
-                if f < minGCD:
-                    break
-                gcd = f
+            gcd = _grid_factor(dh, dw, minGCD)
     else:
-        gcd = math.gcd(dh, dw)
-        factors = cf(dh, dw)
-        gcd = factors[-1]
-        for f in reversed(factors):
-            if f < minGCD:
-                break
-            gcd = f
+        gcd = _grid_factor(dh, dw, minGCD)
 
     Vars.DISPLAY_X_WIDTH = dw
     Vars.DISPLAY_Y_HEIGHT = dh
@@ -200,9 +200,11 @@ def main(argv=None):
                 autoSunSetRise = True
 
             if holFileName is None:
-                holFileName = seasons.get_file_name()
+                holFileName, holActual = seasons.get_file_name_and_actual()
         else:
-            seasonPath = None
+            print(f"ERROR: Seasons file does not exist or is not a regular file: {seasonPath}", file=sys.stderr)
+            root.destroy()
+            sys.exit(1)
 
     if Vars.RIGHT:
         saveOUTPIN, saveINPIN = Vars.OUTPIN, Vars.INPIN
@@ -216,10 +218,10 @@ def main(argv=None):
         else:
             Vars.OUTPIN = outpin
     else:
-        if not (inpin is None):
+        if inpin is not None:
             Vars.INPIN = inpin
 
-        if not (outpin is None):
+        if outpin is not None:
             Vars.OUTPIN = outpin
 
     syncer = None
@@ -238,10 +240,11 @@ def main(argv=None):
         print("                   [seasons=path-to-seasons.json]")
         print("                   [+|-###+|-###] [filename.{hol|left|right}]")
         print("                   [simulate] [left] [right] [inpin=#] [outpin=#]")
-        print("                   [debug] [trace]\n")
+        print("                   [debug] [trace] [--no-pushover]\n")
         print(" +|-###+|-### specifies the screen position\n")
 
     print("holiday filename=", holFileName)
+    print("  holiday actual=", holActual)
     print("   display width=", dw)
     print("  display height=", dh)
     print("      grid width=", gw)
@@ -263,6 +266,7 @@ def main(argv=None):
     print("           right=", Vars.RIGHT)
     print("        simulate=", Vars.SIMULATE)
     print("         started=", Vars.START_TIMESTAMP)
+    print("        pushover=", Vars.PUSHOVER_ENABLED)
 
     if Vars.INPIN == Vars.OUTPIN:
         ERRORS.append(f"ERROR: INPIN={Vars.INPIN} cannot equal OUTPUT={Vars.OUTPIN}")
@@ -300,7 +304,7 @@ def main(argv=None):
         fullscreen = False
         print("WARN: Fullscreen not enabled since invalid screen orientation")
 
-    prog.openFile(holFileName)
+    prog.openFile(holFileName, holActual=holActual)
 
     for img in images:
         print(f"Adding Image '{img}'")
@@ -370,43 +374,22 @@ def main(argv=None):
 
     root.protocol("WM_DELETE_WINDOW", prog.quit)
 
-    pushover.pushMessage(
-        f"{socket.gethostname()} holiday display starting",
-        app_token="abvi38u9ov75uvsd77h6zueztz3vbo",
-    )
+    if Vars.PUSHOVER_ENABLED:
+        pushover.pushMessage(
+            f"{socket.gethostname()} holiday display starting",
+            app_token="abvi38u9ov75uvsd77h6zueztz3vbo",
+            exit_too_many_duplicates=False,
+        )
 
     if not prog.animate:
         root.after(1500, prog.paint)
 
-    root.mainloop()
+    try:
+        root.mainloop()
+    finally:
+        root.destroy()
 
 
 if __name__ == "__main__":
-    sys.exit(main())
-
-# extract images from animated gif
-# canvas = Image.new("RGB",(Width,Height),"white")
-# gif = Image.open('text.gif', 'r')
-# frames = []
-# try:
-#     while 1:
-#         frames.append(gif.copy())
-#         gif.seek(len(frames))
-# except EOFError:
-#     pass
-
-# for frame in frames:
-#      canvas.paste(frame)
-#      canvas.show()
-
-# play mp4
-# from tkinter import *
-# from tkvideo import tkvideo
-
-# root = Tk()
-# my_label = Label(root)
-# my_label.pack()
-# player = tkvideo("/home/dmccall/Dropbox/Pictures/pi/ThanksgivingGifs/217263-Thanksgiving-Gif-Quote-many-952x480.mp4", my_label, loop = 0, size = (952,480))
-# player.play()
-
-# root.mainloop()
+    retVal=main()
+    sys.exit(retVal)

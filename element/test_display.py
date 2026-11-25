@@ -1,6 +1,5 @@
-from tkinter import LEFT, Button, W
 
-from PIL import Image, ImageDraw, ImageTk
+from PIL import Image, ImageDraw
 
 from color import colorString, colorTuple
 from element.display import DisplayElement
@@ -16,33 +15,27 @@ class TestDisplayElement(DisplayElement):
         transOut=None,
         source=None,
     ):
-        DisplayElement.__init__(self, data, duration, transIn, transOut, source)
-        self.curX = 0
-        self.curY = 0
-        self.maxX = 0
-        self.maxY = 0
-        self.image = None
-        self.photoImage = None
-        self.backgroundColor = colorTuple("#000000")
-        self.button = None
-        self.buttonImage = (
-            None  # need in class so that it doesn't get gargbage collected too soon
-        )
+        super().__init__(data, duration, transIn, transOut, source)
+        self._initializeRuntimeState()
 
     def __getstate__(self):
         return self.duration
 
     def __setstate__(self, value):
         self.duration = value
+        self.transIn = None
+        self.transOut = None
+        self._initializeRuntimeState()
+
+    def _initializeRuntimeState(self):
+        """Reset drawing progress, image cache, and Tk preview references."""
         self.curX = 0
         self.curY = 0
         self.maxX = 0
         self.maxY = 0
         self.image = None
-        self.photoImage = None
-        self.transIn = None
-        self.transOut = None
         self.backgroundColor = colorTuple("#000000")
+        self._clearPreviewReferences()
 
     def __repr__(self):
         return "<TestDisplayElement %d ms,bc=%s>" % (
@@ -169,25 +162,10 @@ class TestDisplayElement(DisplayElement):
             [(2 * w // 4, 0), (3 * w // 4, h)], outline="#0000FF", fill="#0000FF"
         )
         draw.rectangle([(3 * w // 4, 0), (w, h)], outline="#00FF00", fill="#00FF00")
-        # image.save("temp.gif")
-        # self.buttonImage=PhotoImage(file="temp.gif")
-        self.buttonImage = ImageTk.PhotoImage(image)
-        self.button.config(image=self.buttonImage)
+        self._setButtonPreview(image)
 
     def getButton(self, parent, width, height):
-        if isinstance(width, str):
-            width = int(width)
-        width = max(width, 100)
-
-        self.button = Button(
-            parent,
-            anchor=W,
-            padx=5,
-            pady=5,
-            compound=LEFT,
-            justify=LEFT,
-            text="Test Pattern",
-        )
+        width = self._createButton(parent, width, "Test Pattern",)
         self.setButtonImage(width, height)
         return self.button
 

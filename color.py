@@ -48,7 +48,7 @@ def colorRGBtoHSL(color):
     else:
         d = (rgbMax - rgbMin) * 1.0
         if l > 0.5:
-            s = d / (s - rgbMax - rgbMin)
+            s = d / (2.0 - rgbMax - rgbMin)
         else:
             s = d / (rgbMax + rgbMin)
 
@@ -58,7 +58,7 @@ def colorRGBtoHSL(color):
                 h += 6.0
         elif rgbMax == g:
             h = (b - r) / d + 2.0
-        elif rgbMax == b:
+        else:
             h = (r - g) / d + 4.0
         h /= 6.0
     return (h, s, l)
@@ -95,7 +95,7 @@ def colorHSLtoRGB(color):
 
         r = hue2rgb(p, q, h + 1.0 / 3.0)
         g = hue2rgb(p, q, h)
-        r = hue2rgb(p, q, h - 1.0 / 3.0)
+        b = hue2rgb(p, q, h - 1.0 / 3.0)
 
     return tuple([int(x * 255) for x in (r, g, b)])
 
@@ -123,7 +123,7 @@ def colorRGBtoHSV(color):
                 h += 6.0
         elif rgbMax == g:
             h = (b - r) / d + 2.0
-        elif rgbMax == b:
+        else:
             h = (r - g) / d + 4.0
         h /= 6.0
     return (h, s, v)
@@ -159,7 +159,7 @@ def colorHSVtoRGB(color):
         r = t
         g = p
         b = v
-    elif m == 5:
+    else:
         r = v
         g = p
         b = q

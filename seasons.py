@@ -1,14 +1,15 @@
 #! /usr/bin/env python3
 
+import argparse
 import calendar
 import json
 import os
 import re
 import sys
-from datetime import datetime, timedelta
+from datetime import date as CalendarDate, timedelta
+from time_utils import calendar_date
 from typing import Annotated, Any
 
-from dateutil import parser
 from pydantic import BaseModel, BeforeValidator, Field, RootModel
 
 
@@ -26,22 +27,24 @@ def day_of_month(day: int, week: int, month: int, year: int):
     else:
         date = max(week[day] for week in calendar.monthcalendar(year, month))
 
-    return parser.parse(f"{year}-{month}-{date}")
+    return CalendarDate(year, month, date)
 
 
-def parse_date(date_str, year=datetime.now().year):
+def parse_date(date_str, year=None):
     """
     #days[,inc]: start month/day
     #days[,inc]: start month 1st-last_week_of_month day_of_week
     #days[,inc]: list of start date with year: primarily for easter, lunar dates
 
     """
+    if year is None:
+        year = CalendarDate.today().year
+    if isinstance(date_str, CalendarDate):
+        return calendar_date(date_str)
     date = None
     match_month_day = re.match(r"^\s*(\d+)/(\d+)\s*$", date_str)
     if match_month_day:
-        date = parser.parse(
-            f"{year}/{match_month_day.group(1).zfill(2)}/{match_month_day.group(2).zfill(2)}"
-        )
+        date = CalendarDate(year, int(match_month_day.group(1)), int(match_month_day.group(2)))
     else:
         match_month_day = re.match(
             r"^\s*((\d+)[dhnrst]{2}|last)\s+(\S+)\s+(in|of)\s+(\S+)\s*$",
@@ -59,29 +62,34 @@ def parse_date(date_str, year=datetime.now().year):
             date = day_of_month(day, week, month, year)
 
         else:
-            date = parser.parse(date_str)
+            date = calendar_date(date_str)
 
     return date
 
 
-def ensure_datetime_list(data: Any) -> list[datetime | None]:
+def ensure_date_list(data: Any) -> list[CalendarDate | None]:
     if not isinstance(data, list):
         data = [data]
 
     ret_list = []
     for d in data:
-        if d.casefold() == "default":
+        if d is None or (isinstance(d, str) and d.casefold() == "default"):
             ret_list.append(None)
         else:
             ret_list.append(parse_date(d))
     return ret_list
 
 
+
+# Retain the legacy helper name for callers.
+ensure_datetime_list = ensure_date_list
+
+
 class HolidayDate(BaseModel):
-    dates: Annotated[list[datetime | None], BeforeValidator(ensure_datetime_list)]
+    dates: Annotated[list[CalendarDate | None], BeforeValidator(ensure_date_list)]
     days: int | None = 0
     increment: Annotated[int, Field(gt=0)] | None = 1
-    actual: Annotated[datetime, BeforeValidator(parse_date)] | None = None
+    actual: Annotated[CalendarDate, BeforeValidator(parse_date)] | None = None
 
 
 class HolidayDates(RootModel[dict[str, HolidayDate | str]]):
@@ -96,23 +104,74 @@ class HolidayDates(RootModel[dict[str, HolidayDate | str]]):
 
 
 class Seasons:
-    def __init__(self, season_path, start=None, num=None):
+    def __init__(self, season_path, start=None, num=None, year=None):
         self.full_season_path = os.path.abspath(season_path)
         self.month_day_path_dict = {}
+        self.month_day_actual_dict = {}
+        self.date_path_tuples = []
         with open(season_path, "rb") as season_file:
-            holiday_dates = HolidayDates.model_validate(json.load(season_file))
-            self._parse(holiday_dates)
+            self._definitions = json.load(season_file)
+        self._calendar_year = None
+        self._ensure_year(year if year is not None else (CalendarDate.today().year if start is None else calendar_date(start).year))
+        self.print(year=year, start=start,num=num)
 
-        self.print(start=start,num=num)
+    def _ensure_year(self, year):
+        if not hasattr(self, '_definitions') or self._calendar_year == year:
+            return
+        self.month_day_path_dict.clear()
+        self.month_day_actual_dict.clear()
+        self.date_path_tuples.clear()
+        for source_year in (year - 1, year, year + 1):
+            self._parse(self._definitions_for_year(source_year), source_year, build=False)
+        self._build_lookup(year)
+        self._calendar_year = year
 
-    def _parse(self, holiday_dates, year=datetime.now().year):
-        date_path_tuples = []
+    def _definitions_for_year(self, year):
+        definitions = {}
+        for path, definition in self._definitions.items():
+            if path.startswith('#'):
+                continue
+            definition = dict(definition)
+            values = definition['dates']
+            if not isinstance(values, list):
+                values = [values]
+            dates = []
+            for value in values:
+                if value is None or (isinstance(value, str) and value.casefold() == 'default'):
+                    dates.append(None)
+                elif str(value).strip() in ('2/29', '02/29') and not calendar.isleap(year):
+                    continue
+                else:
+                    dates.append(parse_date(value, year))
+            dates = [d for d in dates if d is None or d.year == year]
+            if not dates:
+                continue
+            definition['dates'] = dates
+            if definition.get('actual') is not None:
+                definition['actual'] = parse_date(definition['actual'], year)
+            definitions[path] = definition
+        return HolidayDates.model_validate(definitions)
+
+    def _parse(self, holiday_dates, year=None, build=True):
+        if year is None:
+            year = CalendarDate.today().year
         for path, holiday_date in holiday_dates.items():
             if path.startswith("#"):
                 continue
 
             if not os.path.isabs(path):
                 path = os.path.join(os.path.dirname(self.full_season_path), path)
+
+            # Prefer the artwork for the holiday year, not the current year.
+            if os.path.basename(path) == "chinese_new_year.hol":
+                holiday_year = (holiday_date.actual or holiday_date.dates[0])
+                if holiday_year is not None:
+                    yearly_path = os.path.join(
+                        os.path.dirname(path),
+                        f"chinese_new_year_{holiday_year.year}_ai.hol",
+                    )
+                    if os.path.isfile(yearly_path):
+                        path = yearly_path
 
             if not os.path.isfile(path):
                 print(f"Skipping: DOES NOT EXIST: {path} --- default")
@@ -131,7 +190,7 @@ class Seasons:
             if start >= end:
                 start, end = end, start
 
-            date_path_tuples.append(
+            self.date_path_tuples.append(
                 (
                     abs(holiday_date.days),
                     start,
@@ -142,23 +201,35 @@ class Seasons:
                 )
             )
 
-        date_path_tuples.sort(reverse=True)
-        for t in date_path_tuples:
-            _, start, end, inc, _actual, path = t
+        if build:
+            self._build_lookup(year)
+
+    def _build_lookup(self, target_year):
+        self.date_path_tuples.sort(reverse=True)
+        for t in self.date_path_tuples:
+            _, start, end, inc, actual, path = t
             while start <= end:
-                self.month_day_path_dict[f"{start.month:02d}/{start.day:02d}"] = path
+                if target_year is None or start.year == target_year:
+                    self.month_day_path_dict[f"{start.month:02d}/{start.day:02d}"] = path
+                    self.month_day_actual_dict[f"{start.month:02d}/{start.day:02d}"] = actual
                 start += timedelta(days=inc)
 
         # make sure holiday date is used
-        for t in date_path_tuples:
+        for t in self.date_path_tuples:
             *_, actual, path = t
-            self.month_day_path_dict[f"{actual.month:02d}/{actual.day:02d}"] = path
+            if target_year is None or actual.year == target_year:
+                self.month_day_path_dict[f"{actual.month:02d}/{actual.day:02d}"] = path
+                self.month_day_actual_dict[f"{actual.month:02d}/{actual.day:02d}"] = actual
 
-    def get_file_name(self, month_day=None):
+    def get_file_name_and_actual(self, month_day=None):
         file_name = None
         if month_day is None:
-            month_day = datetime.today().strftime("%m/%d")
-        elif isinstance(month_day, datetime):
+            self._ensure_year(CalendarDate.today().year)
+        elif isinstance(month_day, CalendarDate):
+            self._ensure_year(month_day.year)
+        if month_day is None:
+            month_day = CalendarDate.today().strftime("%m/%d")
+        elif isinstance(month_day, CalendarDate):
             month_day = month_day.strftime("%m/%d")
         else:
             match_month_day = re.match(r"(\d+)/(\d+)", str(month_day))
@@ -171,13 +242,17 @@ class Seasons:
         file_name = self.month_day_path_dict.get(
             month_day, self.month_day_path_dict["default"]
         )
+        actual = self.month_day_actual_dict.get(
+            month_day, None
+        )
+        return file_name, actual
 
-        return file_name
-
-    def print(self, year=datetime.now().year, start=parser.parse(f"{datetime.now().year}/1/1"), num=365):
+    def print(self, year=None, start=None, num=365):
         ret_string=""
-        if start is None:
-            start=parser.parse(f"{datetime.now().year}/1/1")
+        if year is None:
+            year = CalendarDate.today().year if start is None else calendar_date(start).year
+        start = CalendarDate(year, 1, 1) if start is None else calendar_date(start)
+        self._ensure_year(year)
         if num is None:
             num=365
         easter_dates = [
@@ -255,80 +330,75 @@ class Seasons:
             "2027/02/06",  # Sheep/Goat
             "2028/01/26",  # Monkey
             "2029/02/13",  # Rooster
-            "2030/02/02",  # Dog
-            "2031/02/23",  # Rat
-            "2032/02/11",  # Ox
-            "2033/01/31",  # Tiger
-            "2034/02/19",  # Rabbit
-            "2035/02/08",  # Dragon
-            "2036/01/28",  # Snake
-            "2037/02/15",  # Horse
-            "2038/02/04",  # Sheep/Goat
-            "2039/01/24",  # Monkey
-            "2040/02/12",  # Rooster
-            "2041/02/01",  # Dog
-            "2042/01/22",  # Rat
-            "2043/02/10",  # Ox
-            "2044/01/30",  # Tiger
-            "2045/02/17",  # Rabbit
-            "2046/02/06",  # Dragon
-            "2047/01/26",  # Snake
-            "2048/02/14",  # Horse
-            "2049/02/02",  # Sheep/Goat
+            "2030/02/03",  # Dog
+            "2031/01/23",  # Pig
+            "2032/02/11",  # Rat
+            "2033/01/31",  # Ox
+            "2034/02/19",  # Tiger
+            "2035/02/08",  # Rabbit
+            "2036/01/28",  # Dragon
+            "2037/02/15",  # Snake
+            "2038/02/04",  # Horse
+            "2039/01/24",  # Sheep/Goat
+            "2040/02/12",  # Monkey
+            "2041/02/01",  # Rooster
+            "2042/01/22",  # Dog
+            "2043/02/10",  # Pig
+            "2044/01/30",  # Rat
+            "2045/02/17",  # Ox
+            "2046/02/06",  # Tiger
+            "2047/01/26",  # Rabbit
+            "2048/02/14",  # Dragon
+            "2049/02/02",  # Snake
         ]
 
         holidays = {
-            "new_year": parser.parse(f"{year}/1/1"),
+            "new_year": calendar_date(f"{year}/1/1"),
             "mlk": day_of_month(calendar.MONDAY, 3, calendar.JANUARY, year),
-            "groundhog": parser.parse(f"{year}/2/2"),
-            "valentine": parser.parse(f"{year}/2/14"),
-            "chinese_new_year": parser.parse(
-                [d for d in chinese_new_year if d.startswith(f"{year}")][0]
-            ),
+            "groundhog": calendar_date(f"{year}/2/2"),
+            "valentine": calendar_date(f"{year}/2/14"),
+            "chinese_new_year": next((calendar_date(d) for d in chinese_new_year if d.startswith(f"{year}/")), None),
             "presidents": day_of_month(calendar.MONDAY, 3, calendar.FEBRUARY, year),
-            "stpatricks": parser.parse(f"{year}/3/17"),
+            "stpatricks": calendar_date(f"{year}/3/17"),
             "daylight_begin": day_of_month(calendar.SUNDAY, 2, calendar.MARCH, year),
-            "easter": parser.parse(
-                [d for d in easter_dates if d.startswith(f"{year}")][0]
-            ),
-            "tax": parser.parse(f"{year}/4/15"),
-            "cinco_de_mayo": parser.parse(f"{year}/5/5"),
+            "easter": next((calendar_date(d) for d in easter_dates if d.startswith(f"{year}/")), None),
+            "tax": calendar_date(f"{year}/4/15"),
+            "cinco_de_mayo": calendar_date(f"{year}/5/5"),
             "mothers": day_of_month(calendar.SUNDAY, 2, calendar.MAY, year),
             "memorial": day_of_month(calendar.MONDAY, 5, calendar.MAY, year),
             "fathers": day_of_month(calendar.SUNDAY, 3, calendar.JUNE, year),
-            "july4th": parser.parse(f"{year}/7/4"),
+            "july4th": calendar_date(f"{year}/7/4"),
             "labor": day_of_month(calendar.MONDAY, 1, calendar.SEPTEMBER, year),
-            "halloween": parser.parse(f"{year}/10/31"),
+            "halloween": calendar_date(f"{year}/10/31"),
             "daylight_end": day_of_month(calendar.SUNDAY, 1, calendar.NOVEMBER, year),
-            "veteran": parser.parse(f"{year}/11/11"),
+            "veteran": calendar_date(f"{year}/11/11"),
             "thanksgiving": day_of_month(calendar.THURSDAY, 4, calendar.NOVEMBER, year),
-            "christmas": parser.parse(f"{year}/12/25"),
-            "kwanzaa": parser.parse(f"{year}/12/26"),
-            "hanukkah_begin": parser.parse(
-                [d for d in hanukkah_start if d.startswith(f"{year}")][0]
-            ),
-            "hanukkah_end": parser.parse(
-                [d for d in hanukkah_end if d.startswith(f"{year}")][0]
-            ),
+            "christmas": calendar_date(f"{year}/12/25"),
+            "kwanzaa": calendar_date(f"{year}/12/26"),
+            "hanukkah_begin": next((calendar_date(d) for d in hanukkah_start if d.startswith(f"{year}/")), None),
+            "hanukkah_end": next((calendar_date(d) for d in hanukkah_end if d.startswith(f"{year}/")), None),
         }
 
         dates_to_names = {}
         for holiday, date in holidays.items():
-            dates_to_names[date] = holiday
+            if date is not None:
+                dates_to_names[date] = holiday
 
-        date = parser.parse(f"{year}/1/1")
+        date = calendar_date(f"{year}/1/1")
         last_filename = ""
         num_printed = 0
         while date.year <= year:
             name = dates_to_names.get(date, "")
             md = date.strftime("%m/%d")
-            filename = self.get_file_name(md)
+            filename, actual = self.get_file_name_and_actual(md)
 
             if date >= start:
                 if filename != last_filename or name != "":
                     num_printed += 1
                     if num_printed <= num:
-                        line=f"{name:>16s} {md}: {self.get_file_name(md)}"
+                        line=f"{name:>16s} {md}: {filename}"
+                        if actual:
+                            line+=f" # {actual.month:02d}/{actual.day:02d}"
                         ret_string+=f"{line}\n"
                         print(line)
 
@@ -338,16 +408,20 @@ class Seasons:
 
         return ret_string
 
-if __name__ == "__main__":
-    config = sys.argv[1]
-    if len(sys.argv)>2:
-        start=parser.parse(sys.argv[2])
-    else:
-        start=parser.parse(f"{datetime.now().year}/1/1")  
-    if len(sys.argv)>3:
-        num=int(sys.argv[3])
-    else:
-        num=365
-    Seasons(sys.argv[1],start,num)
+def main():
+    parser = argparse.ArgumentParser(description="Print the holiday display schedule")
+    parser.add_argument("config", help="Season configuration file")
+    parser.add_argument("start", nargs="?", type=calendar_date, help="Start date")
+    parser.add_argument("num", nargs="?", type=int, default=365, help="Maximum entries")
+    parser.add_argument("--year", type=int, help="Calendar year to report")
+    args = parser.parse_args()
+    if args.year is not None and not 2 <= args.year <= 9998:
+        parser.error("--year must be between 2 and 9998")
+    if args.year is not None and args.start is not None and args.start.year != args.year:
+        parser.error("start date must be in --year")
+    Seasons(args.config, args.start, args.num, year=args.year)
 
+
+if __name__ == "__main__":
+    main()
     sys.exit()

@@ -1,0 +1,13 @@
+[run]
+branch = True
+source = .
+omit =
+    */tests/*
+    */site-packages/*
+    */dist-packages/*
+    */shibokensupport/*
+    */signature_bootstrap.py
+    */__pycache__/*
+[report]
+show_missing = True
+ignore_errors = True

@@ -753,5 +753,24 @@
     "imgWidth": 900,
     "imgHeight": 1600,
     "source": "witch_girl.png"
-  }
+  },
+{
+  "type": "UntilDisplayElement",
+  "duration": 1000,
+  "adjYText": 0,
+  "foregroundColor": "#002D42",
+  "backgroundColor": "#F05806",
+  "antiAliasing": "false",
+  "fontIndex": 0,
+  "transIn": null,
+  "transOut": {
+    "name": "Zoom Out",
+    "duration": 20,
+    "direction": "out",
+    "steps": 41,
+    "useOther": true
+  },
+  "date": "10/31",
+  "holidayName": "Halloween"
+}
 ]

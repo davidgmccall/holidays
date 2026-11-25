@@ -1,9 +1,24 @@
 import re
+import json
+
+from PIL import Image
 
 from global_vars import Vars
 
 
 class Transition:
+    @staticmethod
+    def _fitDisplayImage(image):
+        """Resize to the configured display size, preserving mode and native-size images."""
+        size = (Vars.DISPLAY_X_WIDTH, Vars.DISPLAY_Y_HEIGHT)
+        if image.size != size:
+            return image.resize(size, Image.NEAREST)
+        return image
+
+    def _prepareRGBAImage(self, image):
+        """Return an independent RGBA image fitted to the display."""
+        return self._fitDisplayImage(image.convert("RGBA"))
+
     def __init__(
         self,
         duration=20,
@@ -19,10 +34,7 @@ class Transition:
         self.__active = False
         self.__name = name
         self.__direction = direction
-        if re.match("^no .*", self.__name, re.I):
-            self.__isNone = True
-        else:
-            self.__isNone = False
+        self.__isNone = bool(re.match("^no .*", self.__name, re.I))
 
     # override
     def __getstate__(self):
@@ -45,7 +57,7 @@ class Transition:
                 self.steps,
                 self.__name,
                 self.__isNone,
-                self.__step,
+                _,  # Saved animation progress is intentionally discarded.
                 self.__active,
                 self.__direction,
                 self.useOther,
@@ -56,7 +68,7 @@ class Transition:
                 self.steps,
                 self.__name,
                 self.__isNone,
-                self.__step,
+                _,  # Saved animation progress is intentionally discarded.
                 self.__active,
                 self.__direction,
             ) = value
@@ -67,7 +79,7 @@ class Transition:
                 self.steps,
                 self.__name,
                 self.__isNone,
-                self.__step,
+                _,  # Saved animation progress is intentionally discarded.
                 self.__active,
             ) = value
             self.__direction = Vars.TRANSITION_IN
@@ -87,14 +99,18 @@ class Transition:
             m,
         )
 
+    def _jsonPayload(self):
+        """Return the established transition JSON fields and value types."""
+        return {
+            "name": self.name,
+            "duration": self.duration,
+            "direction": "in" if self.direction == Vars.TRANSITION_IN else "out",
+            "steps": self.steps,
+            "useOther": self.useOther,
+        }
+
     def dumpJson(self):
-        return f"""{{
-      "name": "{self.name}",
-      "duration": {self.duration},
-      "direction": "{"in" if self.direction == Vars.TRANSITION_IN else "out"}",
-      "steps": {self.steps},
-      "useOther": {"true" if self.useOther else "false"}
-    }}"""
+        return json.dumps(self._jsonPayload(), ensure_ascii=False, indent=2)
 
     def __str__(self):
         m = "Blank"
@@ -113,7 +129,7 @@ class Transition:
                 self.__step = 0
             elif direction == Vars.BACKWARDS:
                 self.__step = self.steps
-                if active:
+                if active and self.steps != 0:
                     self.__step -= 1
 
     @property

@@ -54,6 +54,7 @@ cover/
 # Translations
 *.mo
 *.pot
+*.tar.gz
 
 # Django stuff:
 *.log
@@ -214,6 +215,7 @@ holiday_*.bash
 *.right
 config/test/*.hol
 config/test/*.bak
+config/*.bak
 *.desktop
 copy_to*
 

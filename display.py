@@ -1,18 +1,23 @@
 #! /usr/bin/env python3
+from playlist_json import save_playlist_atomic
 # pylint: disable=no-member
 import copy
+import logging
+import legacy_import
+import undo_history
+import drawing_tools
+from element_editor import sync_editor
 import fnmatch
 import math
 import os
 import re
-import shutil
 import signal
-import socket
-import sys
 import time
-from datetime import datetime, timedelta
-from subprocess import call
+from datetime import timedelta
+from functools import wraps
+from time_utils import calendar_date
 from tkinter import (
+    TclError,
     ACTIVE,
     ALL,
     BOTH,
@@ -27,6 +32,7 @@ from tkinter import (
     Canvas,
     Frame,
     IntVar,
+    Label,
     Menu,
     PanedWindow,
     X,
@@ -37,27 +43,29 @@ from tkinter.filedialog import (
     askdirectory,
     askopenfile,
     askopenfilename,
-    asksaveasfile,
     asksaveasfilename,
 )
 
-import pushover
-import pytz
-import requests
+from time_utils import local_now
+from weather import WeatherRefresh
+from seasonal_scheduler import maintain_season, update_animation
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps, ImageTk
 
 from color import colorString, colorTuple, contrastColor, hsvPaletteColor
 from dialog import NumberDialog, TextDialog
+from dialog.font import FontDialog, font_name
 from element import (
     ImageDisplayElement,
     TestDisplayElement,
     TextDisplayElement,
+    UntilDisplayElement,
     VideoDisplayElement,
 )
 from global_vars import Vars
 from list_button_box import ListButtonBox
 from load_hol_json import load_hol_json
 from print_exception import print_exception
+from playback_completion import should_advance_playlist
 from shift_image import shift_image
 from transition import (
     Transition,
@@ -65,25 +73,37 @@ from transition import (
     transOuts,
 )
 
-PUSHOVER_APP_TOKEN=os.environ["PUSHOVER_APP_TOKEN"]
+PUSHOVER_APP_TOKEN=os.environ.get("PUSHOVER_APP_TOKEN", "")
 
 def basenameNoExt(path):
     return os.path.splitext(os.path.basename(path))[0]
 
 
+def _centered_image_box(image_size, target_size):
+    """Center smaller dimensions while retaining the target bounds otherwise."""
+    iw, ih = image_size
+    width, height = target_size
+    left = max(0, (width - iw) // 2)
+    top = max(0, (height - ih) // 2)
+    return left, top, left + min(iw, width), top + min(ih, height)
+
+
 def pause(func):
+    @wraps(func)
     def paused(*args, **kwargs):
         s = args[0]
         saveAnimate = s.animate
-        s.setAnimation(False)
-        retVal = func(*args, **kwargs)
-        s.setAnimation(saveAnimate)
-        return retVal
+        try:
+            s.setAnimation(False)
+            return func(*args, **kwargs)
+        finally:
+            s.setAnimation(saveAnimate)
 
     return paused
 
 
 def updateUndoMenu(func):
+    @wraps(func)
     def updateUndo(*args, **kwargs):
         try:
             s = args[0]
@@ -91,56 +111,56 @@ def updateUndoMenu(func):
             func(*args, **kwargs)
 
             if s.undoParentMenu is not None:
-                if s.undosIndex > 0:
-                    s.undoParentMenu.entryconfigure(1, state="normal")
-                else:
-                    s.undoParentMenu.entryconfigure(1, state="disabled")
-
-                if s.undosIndex != len(s.undos) - 1:
-                    s.undoParentMenu.entryconfigure(2, state="normal")
-                else:
-                    s.undoParentMenu.entryconfigure(2, state="disabled")
-        except:
+                s.undoParentMenu.entryconfigure(
+                    1, state="normal" if s.undosIndex > 0 else "disabled"
+                )
+                s.undoParentMenu.entryconfigure(
+                    2, state="normal" if s.undosIndex != len(s.undos) - 1 else "disabled"
+                )
+        except Exception:
             print_exception()
 
     return updateUndo
 
 
 def undoable(func):
+    @wraps(func)
     def saveUndo(*args, **kwargs):
         s = args[0]
         preIndex = None
         preDE = None
         if not s.inSaveUndo:
             s.inSaveUndo = True
-            undoType = Vars.UNDO_CHANGE
-            if func.__name__ == "move":
-                undoType = Vars.UNDO_MOVE
-                preIndex = s.displayIndex
-            elif re.match("^(new|add).*", func.__name__, re.I):
-                undoType = Vars.UNDO_INSERT
-            elif re.match("^delete.*", func.__name__, re.I):
-                undoType = Vars.UNDO_DELETE
-                preIndex = s.displayIndex
-                preDE = s.displayElements[s.displayIndex]
-
-            func(*args, **kwargs)
-
             try:
-                index = s.displayIndex
-                if not s.cancelUndo:
-                    if undoType == Vars.UNDO_MOVE:
-                        s.appendUndo((preIndex, undoType, index))
-                    elif undoType == Vars.UNDO_DELETE:
-                        s.appendUndo((preIndex, undoType, preDE))
-                    else:
-                        de = copy.deepcopy(s.displayElements[s.displayIndex])
-                        s.appendUndo((index, undoType, de))
-            except:
-                print_exception()
+                undoType = Vars.UNDO_CHANGE
+                if func.__name__ == "move":
+                    undoType = Vars.UNDO_MOVE
+                    preIndex = s.displayIndex
+                elif re.match("^(new|add).*", func.__name__, re.I):
+                    undoType = Vars.UNDO_INSERT
+                elif re.match("^delete.*", func.__name__, re.I):
+                    undoType = Vars.UNDO_DELETE
+                    preIndex = s.displayIndex
+                    preDE = s.displayElements[s.displayIndex]
 
-            s.inSaveUndo = False
-            s.cancelUndo = False
+                func(*args, **kwargs)
+
+                try:
+                    index = s.displayIndex
+                    if not s.cancelUndo:
+                        if undoType == Vars.UNDO_MOVE:
+                            s.appendUndo((preIndex, undoType, index))
+                        elif undoType == Vars.UNDO_DELETE:
+                            s.appendUndo((preIndex, undoType, preDE))
+                        else:
+                            _, _, de = undo_history.snapshot(s)
+                            s.appendUndo((index, undoType, de))
+                except Exception:
+                    print_exception()
+
+            finally:
+                s.inSaveUndo = False
+                s.cancelUndo = False
         else:
             func(*args, **kwargs)
 
@@ -148,6 +168,7 @@ def undoable(func):
 
 
 def editable(func):
+    @wraps(func)
     def isEditable(*args, **kwargs):
         s = args[0]
         if s.editMode and not s.animate:
@@ -164,21 +185,22 @@ def editable(func):
 
 
 def noEditMode(func):
+    @wraps(func)
     def withNoEditMode(*args, **kwargs):
         s = args[0]
 
         # temporarily turn off edit mode
         (editMode, s.editMode) = (s.editMode, False)
 
-        func(*args, **kwargs)
+        try:
+            func(*args, **kwargs)
 
-        # need to repaint if in edit mode
-        if editMode and s.displayElements[s.displayIndex].display(s) is None:
-            s.displayElements[s.displayIndex].stepAnimationForward()
-            s.paint()
-
-        # restore edit mode
-        s.editMode = editMode
+            # need to repaint if in edit mode
+            if editMode and s.displayElements[s.displayIndex].display(s) is None:
+                s.displayElements[s.displayIndex].stepAnimationForward()
+                s.paint()
+        finally:
+            s.editMode = editMode
 
         # need to repaint if in edit mode
         if editMode:
@@ -199,6 +221,22 @@ class Display:
         seasons=None,
         syncer=None,
     ):
+        self._initPlaylistState(displaySize, gridSize)
+        self._initMenuReferences()
+        self._initEditorVariables()
+        self._initPlaybackState(animate, fullscreen, autoSunSetRise, seasons, syncer)
+        self._initEditingState()
+        self._initRoot(root)
+        self._initDrawingState()
+        self._buildWorkspace(root)
+        self._buildFileMenu()
+        self._buildEditMenu()
+        self._buildElementMenus()
+        self._buildOtherMenus()
+        self._configureWindowMode(root)
+        self._installSignalHandlers()
+
+    def _initPlaylistState(self, displaySize, gridSize):
         self.displayElements = [TestDisplayElement()]
         self.listbox = None
         self.canvas = None
@@ -221,6 +259,8 @@ class Display:
         self.image = None
         self.photoImage = None
         self.copyImage = None
+
+    def _initMenuReferences(self):
         self.openParentMenu = None
         self.mergeParentMenu = None
         self.importParentMenu = None
@@ -235,9 +275,11 @@ class Display:
         self.clearSelectionParentMenu = None
         self.selectAllParentMenu = None
         self.newTextParentMenu = None
+        self.newUntilParentMenu = None
         self.newImageParentMenu = None
         self.newVideoParentMenu = None
         self.addTextParentMenu = None
+        self.addUntilParentMenu = None
         self.addImageParentMenu = None
         self.deleteParentMenu = None
         self.moveUpParentMenu = None
@@ -252,8 +294,14 @@ class Display:
         self.antiAliasParentMenu = None
         self.adjYTextParentMenu = None
         self.adjHeightTextParentMenu = None
-        self.fontParentMenu = None
         self.setTextParentMenu = None
+        self.setUntilParentMenu = None
+        self.setUntilMenuIndex = None
+        self.setUntilNameMenuIndex = None
+
+    def _initEditorVariables(self):
+        self.wordsPerLine = BooleanVar()
+        self.wordsPerLine.set(False)
         self.fontAntiAliasing = BooleanVar()
         self.fontAntiAliasing.set(False)
         self.showXY = BooleanVar()
@@ -294,6 +342,8 @@ class Display:
         self.transOutIndex.set(0)
         self.transOutUseOther = BooleanVar()
         self.transOutUseOther.set(False)
+
+    def _initPlaybackState(self, animate, fullscreen, autoSunSetRise, seasons, syncer):
         self.duration = 1  # milliseconds
         self.transInDuration = 1  # milliseconds
         self.transOutDuration = 1  # milliseconds
@@ -307,11 +357,12 @@ class Display:
         self.sunriseMinute = 0
         self.sunsetHour = 23
         self.sunsetMinute = 59
-        self.debugSunSetRise = datetime.now() - timedelta(minutes=1)
+        self.debugSunSetRise = local_now() - timedelta(minutes=1)
 
         self.seasons = seasons
         self.syncer = syncer
 
+    def _initEditingState(self):
         self.editMode = False
         Vars.EDITMODE = self.editMode
         self.setForegroundColor("#FFFFFF")
@@ -330,13 +381,15 @@ class Display:
             self.endSelectionX,
             self.endSelectionY,
         ) = (0, 0, 0, 0)
-        self._ALL = "handles"
+
+    def _initRoot(self, root):
         self.root = root
         self.root.title("Holiday Display")
 
         self.blankMenu = Menu(root)
         self.menu = Menu(root)
 
+    def _initDrawingState(self):
         self.startGridX = None
         self.endGridX = None
         self.startGridY = None
@@ -350,6 +403,7 @@ class Display:
         self.grabFromPaletteSRange = None
         self.grabFromPaletteVRange = None
 
+    def _buildWorkspace(self, root):
         pw = PanedWindow(root, orient=HORIZONTAL, background="black", bd=0, sashwidth=0)
         pw.pack(fill=BOTH, expand=YES)
 
@@ -366,7 +420,7 @@ class Display:
             self.editFrame,
             width=self.width,
             height=self.height,
-            background=self.backgroundColor,
+            background=colorString(self.backgroundColor),
         )
         self.canvas.pack(side=TOP, fill=BOTH, expand=YES)
         self.canvas.bind("<Button 1>", self.mouseClick)
@@ -375,6 +429,8 @@ class Display:
         pw.add(self.editFrame, stretch="always")
 
         frame = Frame(root)
+        self.videoProgress = Label(frame, anchor="e", relief="raised", bd=1)
+        self.workspace = pw
         self.listbox = ListButtonBox(frame, width=self.width, height=self.height)
         frame.pack(side=RIGHT, fill=BOTH, expand=YES)
         pw.add(frame, stretch="always")
@@ -388,6 +444,7 @@ class Display:
 
         self.clearUndos()
 
+    def _buildFileMenu(self):
         filemenu = Menu(self.menu)
         self.menu.add_cascade(label="File", menu=filemenu)
         self.addOpenMenu(filemenu)
@@ -400,6 +457,7 @@ class Display:
         filemenu.add_separator()
         filemenu.add_command(label="Exit", command=self.quit, accelerator="CTRL-Q")
 
+    def _buildEditMenu(self):
         editmenu = Menu(self.menu)
         self.menu.add_cascade(label="Edit", menu=editmenu)
         self.addUndoMenu(editmenu)
@@ -413,6 +471,9 @@ class Display:
         self.addNewTextMenu(editmenu)
         self.addAddTextMenu(editmenu)
         editmenu.add_separator()
+        self.addNewUntilMenu(editmenu)
+        self.addAddUntilMenu(editmenu)
+        editmenu.add_separator()
         self.addNewImageMenu(editmenu)
         self.addAddImageMenu(editmenu)
         editmenu.add_separator()
@@ -423,21 +484,43 @@ class Display:
         self.addMoveUpMenu(editmenu)
         self.addMoveDownMenu(editmenu)
 
+    def _buildElementMenus(self):
         textmenu = Menu(self.menu)
         self.addSetTextMenu(textmenu)
+        textmenu.add_checkbutton(
+            label="One Word Per Line (Drop Letters)",
+            variable=self.wordsPerLine,
+            command=lambda: self.callDisplayElementFunc("setWordsPerLine", self.wordsPerLine.get()),
+        )
         self.addAntiAliasingMenu(textmenu)
-        self.addFontMenus(textmenu)
+        self.discoverFonts()
+        self.addFontChooser(textmenu, TextDisplayElement)
         self.addAdjYTextMenu(textmenu)
         self.addAdjHeightTextMenu(textmenu)
+        textmenu.add_command(label="Drop Animation Speed...", command=self.queryTextAnimationSpeed)
+        self.textAnimationSpeedMenu = textmenu
+        self.textAnimationSpeedIndex = textmenu.index("end")
+        textmenu.configure(postcommand=self.updateTextMenuLabels)
+
+        untilmenu = Menu(self.menu)
+        self.addSetUntilMenu(untilmenu)
+        self.addAntiAliasingMenu(untilmenu)
+        self.addFontChooser(untilmenu, UntilDisplayElement)
+        untilmenu.configure(postcommand=self.updateFontChooserMenus)
+        self.addAdjYTextMenu(untilmenu)
+        self.addAdjHeightTextMenu(untilmenu)
 
         self.menu.add_cascade(label="Text", menu=textmenu)
         self.menu.add_cascade(label="Image", menu=self.getImageMenu(self.menu))
         self.menu.add_cascade(label="Video", menu=self.getVideoMenu(self.menu))
+        self.menu.add_cascade(label="Until", menu=untilmenu)
 
         self.menu.entryconfigure(3, state="disabled")
         self.menu.entryconfigure(4, state="disabled")
         self.menu.entryconfigure(5, state="disabled")
+        self.menu.entryconfigure(6, state="disabled")
 
+    def _buildOtherMenus(self):
         self.menu.add_cascade(label="Color", menu=self.getColorMenu(self.menu))
 
         self.menu.add_cascade(label="Animation", menu=self.getAnimationMenu(self.menu))
@@ -460,6 +543,7 @@ class Display:
             offvalue=False,
         )
 
+    def _configureWindowMode(self, root):
         if self.fullscreen:
             self.menuShown = False
             root.config(menu=self.blankMenu)
@@ -468,27 +552,53 @@ class Display:
             self.menuShown = True
             root.config(menu=self.menu)
             self.root.config(cursor="")
+        self._updateVideoProgress()
 
-        # Create NeoPixel object with appropriate configuration.
-        # self.strip = Adafruit_NeoPixel(self.numLights, LED_PIN, LED_FREQ_HZ, LED_DMA, LED_INVERT, LED_BRIGHTNESS)
-        # Intialize the library (must be called once before other functions).
-        # self.strip.begin()
-        # self.clearGrid()
-
-        signal.signal(signal.SIGTERM, self.quit)
-        signal.signal(signal.SIGINT, self.quit)
-        signal.signal(signal.SIGQUIT, self.quit)
+    def _installSignalHandlers(self):
+        # Signal handlers must not call Tk APIs. Tk cleanup runs on its event loop.
+        self._shutdown_requested = False
+        self._shutdown_check_job = self.root.after(100, self._checkShutdown)
+        signal.signal(signal.SIGTERM, self._requestShutdown)
+        signal.signal(signal.SIGINT, self._requestShutdown)
+        signal.signal(signal.SIGQUIT, self._requestShutdown)
         signal.signal(signal.SIGUSR1, self.signalAnimateToggle)
         signal.signal(signal.SIGUSR2, self.signalAnimateToggle)
 
     def signalAnimateToggle(self, signum=0, frame=None):  # pylint: disable=unused-argument
         self.toggleAnimation()
 
+    def _requestShutdown(self, signum, frame):  # pylint: disable=unused-argument
+        # Only set a flag inside the signal handler; do not call Tkinter here.
+        self._shutdown_requested = True
+
+    def _checkShutdown(self):
+        self._shutdown_check_job = None
+        if self._shutdown_requested:
+            self.quit()
+        elif not getattr(self, "_shutting_down", False):
+            self._shutdown_check_job = self.root.after(100, self._checkShutdown)
+
     def quit(self, signum=0, frame=None):  # pylint: disable=unused-argument
-        # self.clearGrid()
-        if self.syncer:
-            self.syncer.stop()
-        self.root.quit()
+        # Stop recurring work before leaving the Tk event loop.
+        if getattr(self, "_shutting_down", False):
+            return
+        self._shutting_down = True
+        try:
+            for attribute in ("_shutdown_check_job", "job"):
+                job = getattr(self, attribute, None)
+                if job is not None:
+                    setattr(self, attribute, None)
+                    try:
+                        self.root.after_cancel(job)
+                    except TclError:
+                        logging.warning("Unable to cancel shutdown callback %s", attribute)
+            try:
+                if self.syncer:
+                    self.syncer.stop()
+            finally:
+                self._releasePlaylistVideos(getattr(self, "displayElements", ()))
+        finally:
+            self.root.quit()
 
     def fullscreenClick(self, event):  # pylint: disable=unused-argument
         if not self.editMode:
@@ -500,18 +610,9 @@ class Display:
                 self.menuShown = True
                 self.root.config(menu=self.menu)
                 self.root.config(cursor="")
-
-    # def clearGrid(self):
-    #     for l in range (self.numLights):
-    #        self.strip.setPixelColor(l, Color(0,0,0))
-    #     self.strip.show()
+            self._updateVideoProgress()
 
     def mouseToGrid(self, event):
-        # width=float(self.canvas.winfo_width())
-        # height=float(self.canvas.winfo_height())
-        # stepX=width/self.numPixelsX
-        # stepY=height/self.numPixelsY
-        # return (int(event.x/stepX),int(event.y/stepY))
         return (int(event.x), int(event.y))
 
     def commonTools(self, event, done=False):  # pylint: disable=unused-argument
@@ -640,7 +741,7 @@ class Display:
                         self.endGridX, self.endGridY, self.getBackgroundColor()
                     )
                 elif self.toolIndex.get() == Vars.TOOL_BRIGHTEN_PIXEL:
-                    self.toolAdjustPoint(self.endGridX, self.endGridY, 1, 1)
+                    self.toolAdjustPoint(self.endGridX, self.endGridY, 1.1)
                 elif self.toolIndex.get() == Vars.TOOL_DARKEN_PIXEL:
                     self.toolAdjustPoint(self.endGridX, self.endGridY, 0.9)
                 else:
@@ -662,100 +763,36 @@ class Display:
         self.paint()
 
     def toolPoint(self, x, y, color):
-        def func(data):
-            pixels = data.load()
-            pixels[x, y] = colorTuple(color)
-
-        self.applyToCurrentDisplayElement(func)
+        self.applyToCurrentDisplayElement(lambda data: drawing_tools.point(data, x, y, color))
 
     def toolAdjustPoint(self, x, y, adj):
-        def func(data):
-            pixels = data.load()
-            pixels[x, y] = colorTuple(
-                tuple([int(min(c * adj, 255)) for c in pixels[x, y]])
-            )
-
-        self.applyToCurrentDisplayElement(func)
+        self.applyToCurrentDisplayElement(lambda data: drawing_tools.adjust_point(data, x, y, adj))
 
     def toolSelection(self, x1, y1, x2, y2, done=False):  # pylint: disable=unused-argument
-        def func(data):  # pylint: disable=unused-argument
-            pass
+        self.applyToCurrentDisplayElement(lambda data: None)
 
-        self.applyToCurrentDisplayElement(func)
+    def _previewShape(self, operation, done):
+        self.image = self.saveImage.copy()
+        self.image.load()
+        self.applyToCurrentDisplayElement(operation, done=done)
 
     def toolLine(self, x1, y1, x2, y2, done=False):
         if self.saveImage:
-            self.image = self.saveImage.copy()
-            self.image.load()
-
-            def func(data):
-                draw = ImageDraw.Draw(data)
-                draw.line((x1, y1, x2, y2), fill=self.getForegroundColor(), width=1)
-
-            self.applyToCurrentDisplayElement(func, done=done)
+            self._previewShape(lambda data: drawing_tools.line(
+                data, (x1, y1, x2, y2), self.getForegroundColor()), done)
 
     def toolBox(self, x1, y1, x2, y2, filled=False, done=False):
-        self.image = self.saveImage.copy()
-        self.image.load()
-
-        def func(data):
-            draw = ImageDraw.Draw(data)
-            if filled:
-                draw.rectangle(
-                    (x1, y1, x2, y2),
-                    outline=self.getForegroundColor(),
-                    fill=self.getBackgroundColor(),
-                )
-            else:
-                draw.rectangle((x1, y1, x2, y2), outline=self.getForegroundColor())
-
-        self.applyToCurrentDisplayElement(func, done=done)
+        self._previewShape(lambda data: drawing_tools.box(
+            data, (x1, y1, x2, y2), self.getForegroundColor(),
+            self.getBackgroundColor() if filled else None), done)
 
     def toolCircle(self, x1, y1, x2, y2, filled=False, done=False):
-        (x1, x2, y1, y2) = (min(x1, x2), max(x1, x2), min(y1, y2), max(y1, y2))
-        self.image = self.saveImage.copy()
-        self.image.load()
-
-        def func(data):
-            draw = ImageDraw.Draw(data)
-            if filled:
-                draw.ellipse(
-                    (x1, y1, x2, y2),
-                    outline=colorTuple(self.getForegroundColor()),
-                    fill=colorTuple(self.getBackgroundColor()),
-                )
-            else:
-                draw.ellipse(
-                    (x1, y1, x2, y2), outline=colorTuple(self.getForegroundColor())
-                )
-
-        self.applyToCurrentDisplayElement(func, done=done)
+        self._previewShape(lambda data: drawing_tools.circle(
+            data, (x1, y1, x2, y2), self.getForegroundColor(),
+            self.getBackgroundColor() if filled else None), done)
 
     def fill(self, image, x, y):
-        color = colorTuple(self.getForegroundColor())
-        pixels = image.load()
-        source = pixels[x, y]
-        toCheck = set()
-        toCheck.add((x, y))
-        checked = set()
-        checked.add((x, y))
-        while len(toCheck) > 0:
-            x, y = toCheck.pop()
-            try:
-                pixels[x, y] = color
-                for x_offset in -1, 0, 1:
-                    x_offset += x
-                    for y_offset in -1, 0, 1:
-                        y_offset += y
-                        if (x_offset, y_offset) not in checked:
-                            checked.add((x_offset, y_offset))
-                            try:
-                                if pixels[x_offset, y_offset] == source:
-                                    toCheck.add((x_offset, y_offset))
-                            except:
-                                pass
-            except:
-                pass
+        drawing_tools.fill(image, x, y, self.getForegroundColor())
 
     def toolFill(self, x, y):
         self.applyToCurrentDisplayElement(lambda data: self.fill(data, x, y))
@@ -793,16 +830,7 @@ class Display:
             rotated = rotated.crop((0, 0, min(iw, width), min(ih, height)))
             iw, ih = rotated.size
             if iw != 0 and ih != 0:
-                topX, topY, botX, botY = (0, 0, width, height)
-                if iw < width:
-                    delta = (width - iw) // 2
-                    topX += delta
-                    botX = iw + topX
-                if ih < height:
-                    delta = (height - ih) // 2
-                    topY += delta
-                    botY = ih + topY
-                bb = tuple(int(x) for x in (topX, topY, botX, botY))
+                bb = _centered_image_box(rotated.size, (width, height))
                 blank.paste(rotated, bb)
             return blank
 
@@ -868,20 +896,9 @@ class Display:
         if self.canvas:
             displayElement = self.displayElements[self.displayIndex]
 
-            try:
-                if isinstance(displayElement, VideoDisplayElement):
-                    self.menu.entryconfigure(
-                        5,
-                        label=f"Video ({displayElement.currentRepeat + 1}: {int(max(0, displayElement.curIndex - displayElement.startIndex))} of {displayElement.stopIndex - displayElement.startIndex})",
-                    )
-                else:
-                    self.menu.entryconfigure(5, label="Video")
-            except:
-                pass
-
             # do not redraw image if not animating and in edit mode
             if force or not self.editMode or self.animate:
-                if not (self.syncer) or not (self.syncer.syncing()):
+                if not self.syncer or not self.syncer.syncing():
                     if (
                         self.autoSunSetRise
                         and self.seasons
@@ -895,12 +912,12 @@ class Display:
                         # go through each display element
                         self.image = displayElement.display(self)
 
-                if self.image is None:
+                if should_advance_playlist(displayElement, self.image):
                     if self.animate:
                         if self.syncer and not self.syncer.syncing():
                             self.syncer.sync()
 
-                        if not (self.syncer) or self.syncer.synced():
+                        if not self.syncer or self.syncer.synced():
                             self.displayIndex = (self.displayIndex + 1) % len(
                                 self.displayElements
                             )
@@ -917,16 +934,54 @@ class Display:
 
                     self.listbox.scroll_to(self.displayIndex)
 
+            self._updateVideoProgress(displayElement)
+
             if self.image is not None:
                 if self.duration != displayElement.getDuration():
                     self.duration = displayElement.getDuration()
-                self.photoImage = ImageTk.PhotoImage(self.image)
+                self._paintCanvasImage()
 
-                # self.canvas.delete(self._ALL)
-                self.canvas.delete(ALL)
-                self.canvas.create_image(0, 0, anchor=NW, image=self.photoImage)
+    def _updateVideoProgress(self, element=None):
+        """Show live frame progress without reconfiguring the menu bar."""
+        label = getattr(self, "videoProgress", None)
+        if label is None:
+            return
+        if not getattr(self, "menuShown", False):
+            if label.winfo_manager():
+                label.place_forget()
+            return
+        if element is None:
+            element = self.displayElements[self.displayIndex]
+        if not isinstance(element, VideoDisplayElement):
+            if label.winfo_manager():
+                label.place_forget()
+            return
+        text = (f"Video ({element.currentRepeat + 1}: "
+                f"{int(max(0, element.curIndex - element.startIndex))} "
+                f"of {element.stopIndex - element.startIndex})")
+        if label.cget("text") != text:
+            label.configure(text=text)
+        if not label.winfo_manager():
+            label.place(in_=self.listbox.canv, relx=1.0, x=-4, y=4, anchor="ne")
+            label.lift()
+
+    def _paintCanvasImage(self):
+        """Reuse the Tk pixel buffer for opaque frames of the same size."""
+        photo = getattr(self, "photoImage", None)
+        if (photo is not None and self.image.mode == "RGB"
+                and getattr(self, "_photoImageMode", None) == "RGB"
+                and (photo.width(), photo.height()) == self.image.size):
+            photo.paste(self.image)
+        else:
+            self.photoImage = ImageTk.PhotoImage(self.image)
+            self._photoImageMode = self.image.mode
+        # Keep clearing overlays (including the color palette) as before.
+        self.canvas.delete(ALL)
+        self.canvas.create_image(0, 0, anchor=NW, image=self.photoImage)
 
     def poll(self):
+        if getattr(self, "_shutting_down", False):
+            return
         if self.job is not None:
             self.root.after_cancel(self.job)
             self.job = None
@@ -940,258 +995,58 @@ class Display:
         elif self.autoSunSetRise:
             self.job = self.root.after(15000, self.poll)
 
+        local_time = local_now()
         if self.seasons is not None:
-            now = datetime.now()
-            # set the season file at noon
+            maintain_season(self, local_time,
+                            PUSHOVER_APP_TOKEN, messagebox.showerror)
 
-            diff = now - Vars.START_TIMESTAMP
-            if diff.days >= Vars.REBOOT_DAYS and now.hour == Vars.REBOOT_HOUR:
-                # only reboot if running on a raspberry pi
-                u = os.uname()
-                if (
-                    u.release.find("rpi") >= 0
-                    and u.version.find("Debian") >= 0
-                    and u.machine.find("arch") >= 0
-                    and PUSHOVER_APP_TOKEN
-                ):
-                    pushover.pushMessage(
-                        f"{socket.gethostname()} Rebooting since up for {Vars.REBOOT_DAYS} days",
-                        app_token=PUSHOVER_APP_TOKEN,
-                    )
-                    call(["sudo", "reboot"])
-            elif now.hour == 12 and now.minute <= 1:
-                # get the proper .hol file for today and season
-                seasonsFileName = self.seasons.get_file_name()
+        if self.debugSunSetRise <= local_time:
+            self.debugSunSetRise = local_time + timedelta(hours=6)
 
-                if self.syncer:
-                    seasonsFileName = self.syncer.filename(seasonsFileName)
-
-                diff = Vars.START_TIMESTAMP - datetime.fromtimestamp(
-                    os.path.getmtime(seasonsFileName)
-                )
-                if seasonsFileName != self.lastFileOpened or diff.total_seconds() < 0:
-                    holidays=re.sub(r'\\n\s+',r'\\n',re.sub(r'^\s+','',re.sub(r':\s+\S+/', ': ',self.seasons.print(start=datetime.now(),num=5)), flags=re.MULTILINE))
-
-                    if PUSHOVER_APP_TOKEN:
-                        pushover.pushMessage(
-                            (
-                                f"{socket.gethostname()} Loading Seasons File at noon\n"
-                                f"{holidays}"
-                            ),
-                            app_token=PUSHOVER_APP_TOKEN,
-                        )
-                    self.openFile(seasonsFileName)
-            else:
-                try:
-                    # first see if the script has changed
-                    diff = Vars.START_TIMESTAMP - datetime.fromtimestamp(
-                        os.path.getmtime(sys.argv[0])
-                    )
-                    if diff.total_seconds() < 0:
-                        if PUSHOVER_APP_TOKEN:
-                            pushover.pushMessage(
-                                f"{socket.gethostname()} Restarting since script has changed",
-                                app_token=PUSHOVER_APP_TOKEN,
-                            )
-                        os.execv(sys.executable, [sys.executable] + sys.argv)
-                        # call(["sudo", "reboot"])
-
-                    # second see if the seasons.json is new
-                    diff = Vars.START_TIMESTAMP - datetime.fromtimestamp(
-                        os.path.getmtime(self.seasons.full_season_path)
-                    )
-                    if diff.total_seconds() < 0:
-                        if PUSHOVER_APP_TOKEN:
-                            pushover.pushMessage(
-                                f"{socket.gethostname()} Restarting since season.json has changed",
-                                app_token=PUSHOVER_APP_TOKEN,
-                            )
-                        os.execv(sys.executable, [sys.executable] + sys.argv)
-                        # call(["sudo", "reboot"])
-                except:
-                    print_exception()
-                    try:
-                        messagebox.showerror(
-                            "Error",
-                            "Restarting\n" + str(sys.exc_info()[1]),
-                        )
-                    except:
-                        pass
-
-        if self.debugSunSetRise <= datetime.now():
-            self.debugSunSetRise = datetime.now() + timedelta(hours=6)
-
-        now = time.time()
-        if self.lastSunSetRiseGet is None or (now - self.lastSunSetRiseGet) > (
-            24 * 60 * 60
-        ):
+        now = time.monotonic()
+        if not hasattr(self, "_weather_refresh"):
+            self._weather_refresh = WeatherRefresh()
+        offset = local_time.utcoffset()
+        if getattr(self, '_weather_local_offset', offset) != offset:
+            self.lastSunSetRiseGet = None
+        self._weather_local_offset = offset
+        sun_times = self._weather_refresh.poll(now, self.lastSunSetRiseGet)
+        if sun_times is not None:
+            sunrise, sunset = sun_times
+            self.sunriseHour, self.sunriseMinute = sunrise.hour, sunrise.minute
+            self.sunsetHour, self.sunsetMinute = sunset.hour, sunset.minute
             self.lastSunSetRiseGet = now
-            # response = urllib2.urlopen('http://api.wunderground.com/api/ae2fbe4daf0195cb/astronomy/q/US/CO/Denver.json')
-            # response = urllib2.urlopen('https://api.sunrise-sunset.org/json?lat=39.5481&lng=-104.9739&date=today&formatted=0')
-            # esponse = urllib.request.urlopen('http://api.openweathermap.org/data/2.5/weather?q=Denver&appid=39d08129dfb9667dbdd4345909844c23&units=imperial', timeout=10)
-            response = requests.get(
-                "https://api.openweathermap.org/data/3.0/onecall?lat=39.5497243&lon=-104.9695655&exclude=hourly,daily,minutely&appid=39d08129dfb9667dbdd4345909844c23",
-                timeout=10,
-            )
-            jsonObj = response.json()
 
-            sunrise = (
-                pytz.timezone("UTC")
-                .localize(datetime.fromtimestamp(int(jsonObj["current"]["sunrise"])))
-                .timetuple()
-            )
-            sunset = (
-                pytz.timezone("UTC")
-                .localize(datetime.fromtimestamp(int(jsonObj["current"]["sunset"])))
-                .timetuple()
-            )
-            # sunsetStr = jsonObj['results']['sunset']
-            # sunsetStr=re.sub(r'\+00:00$', 'UTC',sunsetStr)
-            # sunset=datetime.strptime(sunsetStr,"%Y-%m-%dT%H:%M:%S%Z")
-            # sunset=sunset.replace(tzinfo=pytz.utc)
-            # sunset=sunset.astimezone(pytz.timezone('US/Mountain'))
-            self.sunsetHour = sunset[3]
-            self.sunsetMinute = sunset[4]
-
-            # sunriseStr = jsonObj['results']['sunrise']
-            # sunriseStr=re.sub(r'\+00:00$', 'UTC',sunriseStr)
-            # sunrise=datetime.strptime(sunriseStr,"%Y-%m-%dT%H:%M:%S%Z")
-            # sunrise=sunrise.replace(tzinfo=pytz.utc)
-            # sunrise=sunrise.astimezone(pytz.timezone('US/Mountain'))
-            self.sunriseHour = sunrise[3]
-            self.sunriseMinute = sunrise[4]
-
-        now = datetime.now()
-        hour = now.hour
-        minute = now.minute
-
-        if self.autoSunSetRise:
-            animate = (
-                hour > self.sunsetHour
-                or (hour == self.sunsetHour and minute >= self.sunsetMinute)
-            ) or (
-                hour < self.sunriseHour
-                or (hour == self.sunriseHour and minute <= self.sunriseMinute)
-            )
-            if animate != self.animate:
-                holidays=re.sub(r'\\n\s+',r'\\n',re.sub(r'^\s+','',re.sub(r':\s+\S+/', ': ',self.seasons.print(start=datetime.now(),num=5)), flags=re.MULTILINE))
-                if PUSHOVER_APP_TOKEN:
-                    pushover.pushMessage(
-                        (
-                            f"{socket.gethostname()} Animate={animate}\n"
-                            f"{holidays}"
-                        ),
-                        app_token=PUSHOVER_APP_TOKEN,
-                    )
-                self.setAnimation(animate)
-
-            # if not self.animate:
-            #     self.clearGrid()
+        update_animation(self, local_time, PUSHOVER_APP_TOKEN)
 
     @updateUndoMenu
     def clearUndos(self):
-        self.undos = []
-        self.undosIndex = -1
-        self.appendUndo(
-            (
-                self.displayIndex,
-                Vars.UNDO_CHANGE,
-                copy.deepcopy(self.displayElements[self.displayIndex]),
-            )
-        )
+        undo_history.clear(self)
 
     @updateUndoMenu
     def appendUndo(self, undo):
-        if self.undosIndex != len(self.undos) - 1:
-            del self.undos[self.undosIndex + 1 :]
-
-        if undo[1] == Vars.UNDO_MOVE:
-            self.undos.append(undo)
-            self.undos.append(
-                (
-                    self.displayIndex,
-                    Vars.UNDO_CHANGE,
-                    copy.deepcopy(self.displayElements[self.displayIndex]),
-                )
-            )
-            self.undosIndex += 1
-        elif undo[1] == Vars.UNDO_DELETE:
-            self.undos.append(undo)
-            self.undos.append(
-                (
-                    self.displayIndex,
-                    Vars.UNDO_CHANGE,
-                    copy.deepcopy(self.displayElements[self.displayIndex]),
-                )
-            )
-            self.undosIndex += 1
-        elif undo[1] == Vars.UNDO_INSERT:
-            self.undos.append(undo)
-            self.undos.append((undo[0], Vars.UNDO_CHANGE, undo[2]))
-            self.undosIndex += 1
-        else:
-            self.undos.append(undo)
-
-        if len(self.undos) > Vars.UNDO_MAX_NUM:
-            del self.undos[0]
-        else:
-            self.undosIndex += 1
+        undo_history.append(self, undo)
 
     @pause
     @updateUndoMenu
     def undo(self):
-        self.undosIndex -= 1
-        if self.undosIndex >= len(self.undos):
-            self.undosIndex = len(self.undos) - 1
-        else:
-            self.__do(do_type="REDO")
+        undo_history.undo(self)
 
     def __do(self, do_type="UNDO"):
-        (index, undoDo_Type, deOrIndex) = self.undos[self.undosIndex]
-        if undoDo_Type == Vars.UNDO_CHANGE:
-            self.displayElements[index] = copy.deepcopy(deOrIndex)
-            self.setDisplayElement(index)
-        elif undoDo_Type == Vars.UNDO_MOVE:
-            (newIndex, oldIndex) = (index, deOrIndex)
-            self.displayElements[newIndex], self.displayElements[oldIndex] = (
-                self.displayElements[oldIndex],
-                self.displayElements[newIndex],
-            )
-            if do_type == "UNDO":
-                self.setDisplayElement(newIndex)
-                self.undosIndex -= 1
-            else:
-                self.setDisplayElement(oldIndex)
-                self.undosIndex += 1
-        elif undoDo_Type == Vars.UNDO_DELETE:
-            if do_type == "UNDO":
-                self.displayElements.insert(index, copy.deepcopy(deOrIndex))
-                self.setDisplayElement(index)
-                self.undosIndex -= 1
-            else:
-                del self.displayElements[index]
-                self.setDisplayElement(index)
-                self.undosIndex += 1
-        elif undoDo_Type == Vars.UNDO_INSERT:
-            if do_type == "UNDO":
-                del self.displayElements[index]
-                self.setDisplayElement(index - 1)
-                self.undosIndex -= 1
-            else:
-                self.displayElements.insert(index, copy.deepcopy(deOrIndex))
-                self.setDisplayElement(index)
-                self.undosIndex += 1
+        undo_history.apply(self, do_type)
 
     @pause
     @updateUndoMenu
     def redo(self):
-        self.undosIndex += 1
-        if self.undosIndex >= 0:
-            self.__do(do_type="UNDO")
-        else:
-            self.undosIndex = 0
+        undo_history.redo(self)
 
-    def openFile(self, fileToOpen, replaceOrMerge=Vars.REPLACE):
+    @staticmethod
+    def _releasePlaylistVideos(elements):
+        for element in elements:
+            if isinstance(element, VideoDisplayElement):
+                element.releaseVideo()
+
+    def openFile(self, fileToOpen, replaceOrMerge=Vars.REPLACE, holActual=None):
         if isinstance(fileToOpen, str):
             if os.path.exists(fileToOpen):
                 fileToOpen = open(fileToOpen, "rb")  # pylint: disable=consider-using-with
@@ -1199,21 +1054,31 @@ class Display:
                 self.lastFileOpened = fileToOpen
                 fileToOpen = None
         if fileToOpen is not None:
-            displayElements = load_hol_json(fileToOpen)
-            if replaceOrMerge == Vars.REPLACE:
-                self.displayElements = displayElements
-            else:
-                self.displayElements.extend(displayElements)
+            try:
+                displayElements = load_hol_json(fileToOpen, holActual=holActual)
+                # Prepare incoming elements before changing the active playlist.
+                try:
+                    for de in displayElements:
+                        de.reset()
+                    if replaceOrMerge != Vars.REPLACE:
+                        for de in self.displayElements:
+                            de.reset()
+                except Exception:
+                    self._releasePlaylistVideos(displayElements)
+                    raise
+                if replaceOrMerge == Vars.REPLACE:
+                    self._releasePlaylistVideos(self.displayElements)
+                    self.displayElements = displayElements
+                else:
+                    self.displayElements.extend(displayElements)
 
-            # reset everything
-            for de in self.displayElements:
-                de.reset()
-            self.setDisplayElement(0)
-            if replaceOrMerge == Vars.REPLACE:
-                self.file = fileToOpen
-            self.clearUndos()
-            self.lastFileOpened = fileToOpen.name
-            fileToOpen.close()
+                self.setDisplayElement(0)
+                if replaceOrMerge == Vars.REPLACE:
+                    self.file = fileToOpen.name
+                self.clearUndos()
+                self.lastFileOpened = fileToOpen.name
+            finally:
+                fileToOpen.close()
 
     def open(self, replaceOrMerge=Vars.REPLACE):
         options = {}
@@ -1221,8 +1086,8 @@ class Display:
         options["defaultextension"] = ".hol"
         options["filetypes"] = [("holiday files", ".hol"), ("all files", ".*")]
         if self.file is not None:
-            options["initialfile"] = os.path.basename(self.file.name)
-            options["initialdir"] = os.path.dirname(self.file.name)
+            options["initialfile"] = os.path.basename(self.file)
+            options["initialdir"] = os.path.dirname(self.file)
 
         if replaceOrMerge == Vars.MERGE:
             options["title"] = "Merge"
@@ -1230,23 +1095,31 @@ class Display:
         fileToOpen = askopenfile(**options)
         self.openFile(fileToOpen, replaceOrMerge)
 
+    def _registerMenuCommand(self, menu, parentAttribute, options):
+        """Register a command once, evaluating its options only on registration."""
+        if getattr(self, parentAttribute) is None:
+            setattr(self, parentAttribute, menu)
+            menu.add_command(**options())
+
     def addOpenMenu(self, menu):
-        if self.openParentMenu is None:
-            self.openParentMenu = menu
-            menu.add_command(
-                label="Open",
+        self._registerMenuCommand(
+            menu, 'openParentMenu',
+            lambda: dict(
+                label='Open',
                 command=lambda: self.open(replaceOrMerge=Vars.REPLACE),
-                accelerator="CTRL-O",
-            )
+                accelerator='CTRL-O',
+            ),
+        )
 
     def addMergeMenu(self, menu):
-        if self.mergeParentMenu is None:
-            self.mergeParentMenu = menu
-            menu.add_command(
-                label="Merge",
+        self._registerMenuCommand(
+            menu, 'mergeParentMenu',
+            lambda: dict(
+                label='Merge',
                 command=lambda: self.open(replaceOrMerge=Vars.MERGE),
-                accelerator="CTRL-M",
-            )
+                accelerator='CTRL-M',
+            ),
+        )
 
     def importFile(self):
         options = {}
@@ -1259,170 +1132,58 @@ class Display:
         importToOpen = askopenfile(**options)
         if importToOpen is not None:
             self.lastImport = importToOpen
-            line = importToOpen.readline()
-            while line:
-                line = re.sub("^\\s*$", "", re.sub("\\s*#.*$", "", line))
-                if line:
-                    fields = line.strip().split(":")
-                    if fields[0].lower() == "txt":
-                        fore = fields[1]
-                        if len(fore) > 6:
-                            fore = int(fore)
-                        else:
-                            fore = int(fore, 16)
-                        back = fields[2]
-                        if len(back) > 6:
-                            back = int(back)
-                        else:
-                            back = int(back, 16)
-                        self.displayElements.append(
-                            TextDisplayElement(
-                                data=fields[4],
-                                duration=int(fields[3]),
-                                foregroundColor="#%0.6X" % fore,
-                                backgroundColor="#%0.6X" % back,
-                                antiAliasing=self.fontAntiAliasing.get(),
-                                fontPath=Vars.fonts[self.fontIndex.get()],
-                                transIn=copy.deepcopy(transIns[0]),
-                                transOut=copy.deepcopy(transOuts[0]),
-                            )
-                        )
+            try:
+                for fields in legacy_import.records(importToOpen):
+                    kind = fields[0].lower()
+                    if kind in ("txt", "until"):
+                        properties = legacy_import.text_properties(fields)
+                        element_type = TextDisplayElement if kind == "txt" else UntilDisplayElement
+                        data = fields[4] if kind == "txt" else legacy_import.countdown_date(fields[4])
+                        self.displayElements.append(element_type(
+                            data=data,
+                            **properties,
+                            antiAliasing=self.fontAntiAliasing.get(),
+                            fontPath=Vars.fonts[self.fontIndex.get()],
+                            transIn=copy.deepcopy(transIns[0]),
+                            transOut=copy.deepcopy(transOuts[0]),
+                        ))
                         self.removeTest()
                         self.setDisplayElement(len(self.displayElements) - 1)
-                    elif fields[0].lower() == "snow":
-                        image = Image.new("RGB", (self.width, self.height), "#000000")
+                    elif kind == "snow" or re.match(r"^\s*\d+\s*$", fields[0]):
                         try:
-                            fileName = fields[3]
-                            if not os.path.isfile(fileName):
-                                dirname = os.path.dirname(importToOpen.name)
-                                if os.path.isfile("%s/%s" % (dirname, fileName)):
-                                    fileName = "%s/%s" % (dirname, fileName)
-                            insertImage = Image.open(fileName).convert("RGB")
-                            iw, ih = insertImage.size
-
-                            # insertImage should be resized so that it
-                            # is not larger than self.image
-                            (w, h) = self.image.size
-                            tries = 0
-                            while tries < 3 and (iw > w or ih > h):
-                                if iw > w:
-                                    insertImage = insertImage.resize(
-                                        (w, ih * w // iw), Image.BICUBIC
-                                    )
-
-                                if insertImage.size[1] > h:
-                                    insertImage = insertImage.resize(
-                                        (iw * h // ih, h), Image.BICUBIC
-                                    )
-
-                                iw, ih = insertImage.size
-                                tries += 1
-
-                            insertImage.load()
-                            iw, ih = insertImage.size
-                            topX, topY, botX, botY = (0, 0, w, h)
-                            if iw < w:
-                                delta = (w - iw) // 2
-                                topX += delta
-                                botX = iw + topX
-                            if ih < h:
-                                delta = (h - ih) // 2
-                                topY += delta
-                                botY = ih + topY
-
-                            image.paste(insertImage, (topX, topY, botX, botY))
-
-                            self.displayElements.append(
-                                ImageDisplayElement(
-                                    data=image.copy(),
-                                    duration=int(fields[2]),
-                                    foregroundColor="#FFFFFF",
-                                    backgroundColor="#000000",
-                                    transIn=copy.deepcopy(transIns[0]),
-                                    transOut=copy.deepcopy(transOuts[0]),
-                                )
+                            filename = fields[3] if kind == "snow" else fields[1]
+                            image = legacy_import.prepare_image(
+                                filename, importToOpen.name,
+                                (self.width, self.height), self.image.size,
                             )
+                            self.displayElements.append(ImageDisplayElement(
+                                data=image.copy(),
+                                duration=int(fields[2] if kind == "snow" else fields[0]),
+                                foregroundColor="#FFFFFF",
+                                backgroundColor="#000000",
+                                transIn=copy.deepcopy(transIns[0]),
+                                transOut=copy.deepcopy(transOuts[0]),
+                            ))
                             self.removeTest()
                             self.setDisplayElement(len(self.displayElements) - 1)
-
-                        except:
+                        except Exception as exc:
                             print_exception()
                             messagebox.showerror(
-                                "Error",
-                                "Problem Loading Image\n" + str(sys.exc_info()[1]),
+                                "Error", "Problem Loading Image\n" + str(exc),
                             )
-                    elif re.match("^\\s*\\d+\\s*$", fields[0]):
-                        image = Image.new("RGB", (self.width, self.height), "#000000")
-                        try:
-                            fileName = fields[1]
-                            if not os.path.isfile(fileName):
-                                dirname = os.path.dirname(importToOpen.name)
-                                if os.path.isfile("%s/%s" % (dirname, fileName)):
-                                    fileName = "%s/%s" % (dirname, fileName)
-                            insertImage = Image.open(fileName).convert("RGB")
-                            iw, ih = insertImage.size
-
-                            # insertImage should be resized so that it
-                            # is not larger than self.image
-                            (w, h) = self.image.size
-                            tries = 0
-                            while tries < 3 and (iw > w or ih > h):
-                                if iw > w:
-                                    insertImage = insertImage.resize(
-                                        (w, ih * w // iw), Image.BICUBIC
-                                    )
-
-                                if insertImage.size[1] > h:
-                                    insertImage = insertImage.resize(
-                                        (iw * h // ih, h), Image.BICUBIC
-                                    )
-
-                                iw, ih = insertImage.size
-                                tries += 1
-
-                            insertImage.load()
-                            iw, ih = insertImage.size
-                            topX, topY, botX, botY = (0, 0, w, h)
-                            if iw < w:
-                                delta = (w - iw) // 2
-                                topX += delta
-                                botX = iw + topX
-                            if ih < h:
-                                delta = (h - ih) // 2
-                                topY += delta
-                                botY = ih + topY
-
-                            image.paste(insertImage, (topX, topY, botX, botY))
-
-                            self.displayElements.append(
-                                ImageDisplayElement(
-                                    data=image.copy(),
-                                    duration=int(fields[0]),
-                                    foregroundColor="#FFFFFF",
-                                    backgroundColor="#000000",
-                                    transIn=copy.deepcopy(transIns[0]),
-                                    transOut=copy.deepcopy(transOuts[0]),
-                                )
-                            )
-                            self.removeTest()
-                            self.setDisplayElement(len(self.displayElements) - 1)
-
-                        except:
-                            print_exception()
-                            messagebox.showerror(
-                                "Error",
-                                "Problem Loading Image\n" + str(sys.exc_info()[1]),
-                            )
-                line = importToOpen.readline()
-            self.setDisplayElement(0)
-            importToOpen.close()
+                self.setDisplayElement(0)
+            finally:
+                importToOpen.close()
 
     def addImportMenu(self, menu):
-        if self.importParentMenu is None:
-            self.importParentMenu = menu
-            menu.add_command(
-                label="Import", command=self.importFile, accelerator="CTRL-I"
-            )
+        self._registerMenuCommand(
+            menu, 'importParentMenu',
+            lambda: dict(
+                label='Import',
+                command=self.importFile,
+                accelerator='CTRL-I',
+            ),
+        )
 
     @pause
     def exportImages(self):
@@ -1439,92 +1200,115 @@ class Display:
                 if isinstance(displayElement, ImageDisplayElement):
                     fn = "%s/%s.%d.png" % (
                         exportDirName,
-                        basenameNoExt(self.file.name),
+                        basenameNoExt(self.file),
                         idx + 1,
                     )
-                    dup = "a"
+                    # Preserve the historical a-z/A-Z names, then use numbers.
+                    suffix_index = 0
+                    suffixes = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
                     while os.path.exists(fn):
+                        suffix = (suffixes[suffix_index] if suffix_index < len(suffixes)
+                                  else "-" + str(suffix_index - len(suffixes) + 1))
                         fn = "%s/%s.%d%s.png" % (
                             exportDirName,
-                            basenameNoExt(self.file.name),
+                            basenameNoExt(self.file),
                             idx + 1,
-                            dup,
+                            suffix,
                         )
-                        dup = chr(ord(dup) + 1)
-                        if ord(dup) > ord("z"):
-                            dup = "A"
-                        elif ord(dup) == ord("["):
-                            break
+                        suffix_index += 1
                     displayElement.getImage().save(fn)
 
     def addExportImagesMenu(self, menu):
-        if self.exportImagesParentMenu is None:
-            self.exportImagesParentMenu = menu
-            menu.add_command(label="Export Images", command=self.exportImages)
+        self._registerMenuCommand(
+            menu, 'exportImagesParentMenu',
+            lambda: dict(
+                label='Export Images',
+                command=self.exportImages,
+            ),
+        )
 
     def saveAs(self):
         options = {}
-        options["mode"] = "wb"
         options["defaultextension"] = ".hol"
         options["filetypes"] = [("holiday files", ".hol"), ("all files", ".*")]
         if self.file is not None:
             options["initialfile"] = os.path.basename(
-                re.sub(r"\.led", ".hol", self.file.name)
+                re.sub(r"\.led", ".hol", self.file)
             )
-            options["initialdir"] = os.path.dirname(self.file.name)
-        fileToSave = asksaveasfile(**options)
-        if fileToSave is not None:
-            self.file = fileToSave
-            self.dumpJson()
+            options["initialdir"] = os.path.dirname(self.file)
+        filename = asksaveasfilename(**options)
+        if filename:
+            self._saveToPath(filename)
 
     def removeTest(self):
-        try:
-            if len(self.displayElements) > 1 and isinstance(
-                self.displayElements[0], TestDisplayElement
-            ):
-                del self.displayElements[0]
-        except:
-            pass
+        if self.displayElements is not None and len(self.displayElements) > 1 and isinstance(
+            self.displayElements[0], TestDisplayElement
+        ):
+            del self.displayElements[0]
 
     @noEditMode
-    def dumpJson(self):
+    def _saveToPath(self, filename):
+        elements = self.displayElements
+        if len(elements) > 1 and isinstance(elements[0], TestDisplayElement):
+            elements = elements[1:]
+        save_playlist_atomic(filename, elements)
+        self.file = filename
         self.removeTest()
-        self.file.write("[\n".encode("utf-8"))
-        first = True
-        for de in self.displayElements:
-            if not first:
-                self.file.write(",\n".encode("utf-8"))
-            else:
-                first = False
-            de.dumpJson(self.file)
-        self.file.write("\n]\n".encode("utf-8"))
-        self.file.close()
+
+    def dumpJson(self):
+        if self.file is None:
+            raise ValueError("No .hol file selected")
+        self._saveToPath(self.file)
 
     def save(self):
-        if self.file is not None:
-            if self.file.closed or self.file.mode == "r":
-                shutil.copyfile(self.file.name, "%s.bak" % (self.file.name,))
-                self.file = open(self.file.name, "wb")  # pylint: disable=consider-using-with
-            self.dumpJson()
-        else:
+        if self.file is None:
             self.saveAs()
+        else:
+            self.dumpJson()
 
     def addSaveMenu(self, menu):
-        if self.saveParentMenu is None:
-            self.saveParentMenu = menu
-            menu.add_command(label="Save", command=self.save, accelerator="CTRL-S")
+        self._registerMenuCommand(
+            menu, 'saveParentMenu',
+            lambda: dict(
+                label='Save',
+                command=self.save,
+                accelerator='CTRL-S',
+            ),
+        )
 
     def addSaveAsMenu(self, menu):
-        if self.saveAsParentMenu is None:
-            self.saveAsParentMenu = menu
-            menu.add_command(label="Save As", command=self.saveAs, accelerator="ALT-S")
+        self._registerMenuCommand(
+            menu, 'saveAsParentMenu',
+            lambda: dict(
+                label='Save As',
+                command=self.saveAs,
+                accelerator='ALT-S',
+            ),
+        )
 
     @pause
     @undoable
     def addText(self, query=False):
+        words_per_line = self.wordsPerLine.get()
+        if query:
+            choice = messagebox.askyesnocancel(
+                "New Text Animation",
+                "Drop letters into place?\n\n"
+                "Yes: Drop (one word per line)\n"
+                "No: Scroll text\n"
+                "Cancel: Do not create text",
+                parent=self.root,
+            )
+            if choice is None:
+                self.cancelUndo = True
+                return
+            words_per_line = choice
+            self.wordsPerLine.set(words_per_line)
+
         self.displayElements.append(
             TextDisplayElement(
                 data=self.fontText,
+                wordsPerLine=words_per_line,
                 duration=self.duration,
                 foregroundColor=self.getForegroundColor(),
                 backgroundColor=self.getBackgroundColor(),
@@ -1548,31 +1332,83 @@ class Display:
 
         self.setDisplayElement(self.displayIndex)
 
+    @pause
+    @undoable
+    def addUntil(self, query=False):
+        try:
+            data=calendar_date(self.fontText)
+        except (ValueError, TypeError, OverflowError):
+            data=local_now().date()
+        self.displayElements.append(
+            UntilDisplayElement(
+                data=data,
+                duration=self.duration,
+                foregroundColor=self.getForegroundColor(),
+                backgroundColor=self.getBackgroundColor(),
+                antiAliasing=self.fontAntiAliasing.get(),
+                fontPath=Vars.fonts[self.fontIndex.get()],
+                transIn=copy.deepcopy(transIns[0]),
+                transOut=copy.deepcopy(transOuts[0]),
+            )
+        )
+        self.removeTest()
+        savedIndex = self.displayIndex
+        self.displayIndex = len(self.displayElements) - 1
+        if query:
+            self.fontText = ""
+            # Creating a new Until element prompts for both pieces of
+            # information: the recurring month/day and the holiday label.
+            added = self.queryUntil()
+            if added:
+                added = self.queryUntilName()
+            if not added:
+                # Cancel (or invalid input) removes the partially-created
+                # element, just as cancelling the original date prompt did.
+                self.delete()
+                self.cancelUndo = True
+                self.displayIndex = savedIndex
+
+        self.setDisplayElement(self.displayIndex)
+
     def addUndoMenu(self, menu):
-        if self.undoParentMenu is None:
-            self.undoParentMenu = menu
-            menu.add_command(label="Undo", command=self.undo, accelerator="CTRL-Z")
+        self._registerMenuCommand(
+            menu, 'undoParentMenu',
+            lambda: dict(
+                label='Undo',
+                command=self.undo,
+                accelerator='CTRL-Z',
+            ),
+        )
 
     def addRedoMenu(self, menu):
-        if self.redoParentMenu is None:
-            self.redoParentMenu = menu
-            menu.add_command(label="Redo", command=self.redo, accelerator="CTRL-R")
+        self._registerMenuCommand(
+            menu, 'redoParentMenu',
+            lambda: dict(
+                label='Redo',
+                command=self.redo,
+                accelerator='CTRL-R',
+            ),
+        )
 
     def addCutMenu(self, menu):
-        if self.cutParentMenu is None:
-            self.cutParentMenu = menu
-            menu.add_command(
-                label="Cut", command=lambda: self.copy(erase=True), accelerator="CTRL-X"
-            )
+        self._registerMenuCommand(
+            menu, 'cutParentMenu',
+            lambda: dict(
+                label='Cut',
+                command=lambda: self.copy(erase=True),
+                accelerator='CTRL-X',
+            ),
+        )
 
     def addCopyMenu(self, menu):
-        if self.copyParentMenu is None:
-            self.copyParentMenu = menu
-            menu.add_command(
-                label="Copy",
+        self._registerMenuCommand(
+            menu, 'copyParentMenu',
+            lambda: dict(
+                label='Copy',
                 command=lambda: self.copy(erase=False),
-                accelerator="CTRL-C",
-            )
+                accelerator='CTRL-C',
+            ),
+        )
 
     @editable
     @undoable
@@ -1608,19 +1444,20 @@ class Display:
             self.cancelUndo = True
 
     def addPasteMenu(self, menu):
-        if self.pasteParentMenu is None:
-            self.pasteParentMenu = menu
-            menu.add_command(label="Paste", command=self.paste, accelerator="CTRL-V")
+        self._registerMenuCommand(
+            menu, 'pasteParentMenu',
+            lambda: dict(
+                label='Paste',
+                command=self.paste,
+                accelerator='CTRL-V',
+            ),
+        )
 
     @editable
     @undoable
     def paste(self, erase=False):  # pylint: disable=unused-argument
-        (startSelectionX, _endSelectionX, startSelectionY, _endSelectionY) = (
-            min(self.startSelectionX, self.endSelectionX),
-            max(self.startSelectionX, self.endSelectionX),
-            min(self.startSelectionY, self.endSelectionY),
-            max(self.startSelectionY, self.endSelectionY),
-        )
+        startSelectionX = min(self.startSelectionX, self.endSelectionX)
+        startSelectionY = min(self.startSelectionY, self.endSelectionY)
         if self.copyImage:
             (iw, ih) = self.copyImage.size
             bb = (
@@ -1638,26 +1475,28 @@ class Display:
             self.applyToCurrentDisplayElement(func, assignToData=True)
 
     def addClearSelectionMenu(self, menu):
-        if self.clearSelectionParentMenu is None:
-            self.clearSelectionParentMenu = menu
-            menu.add_command(
-                label="Clear Selection",
+        self._registerMenuCommand(
+            menu, 'clearSelectionParentMenu',
+            lambda: dict(
+                label='Clear Selection',
                 command=self.clearSelection,
-                accelerator="ALT-A",
-            )
+                accelerator='ALT-A',
+            ),
+        )
 
     def clearSelection(self):
         self.selectionOn = False
         self.paint()
 
     def addSelectAllMenu(self, menu):
-        if self.selectAllParentMenu is None:
-            self.selectAllParentMenu = menu
-            menu.add_command(
-                label="Select All",
+        self._registerMenuCommand(
+            menu, 'selectAllParentMenu',
+            lambda: dict(
+                label='Select All',
                 command=self.selectAll,
-                accelerator="CTRL-A",
-            )
+                accelerator='CTRL-A',
+            ),
+        )
 
     def selectAll(self):
         self.selectionOn = True
@@ -1670,16 +1509,41 @@ class Display:
         self.paint()
 
     def addNewTextMenu(self, menu):
-        if self.newTextParentMenu is None:
-            self.newTextParentMenu = menu
-            menu.add_command(label="New Text", command=lambda: self.addText(query=True))
+        self._registerMenuCommand(
+            menu, 'newTextParentMenu',
+            lambda: dict(
+                label='New Text',
+                command=lambda: self.addText(query=True),
+            ),
+        )
 
     def addAddTextMenu(self, menu):
-        if self.addTextParentMenu is None:
-            self.addTextParentMenu = menu
-            menu.add_command(
-                label="Add Text", command=lambda: self.addText(query=False)
-            )
+        self._registerMenuCommand(
+            menu, 'addTextParentMenu',
+            lambda: dict(
+                label='Add Text',
+                command=lambda: self.addText(query=False),
+            ),
+        )
+
+
+    def addNewUntilMenu(self, menu):
+        self._registerMenuCommand(
+            menu, 'newUntilParentMenu',
+            lambda: dict(
+                label='New Until',
+                command=lambda: self.addUntil(query=True),
+            ),
+        )
+
+    def addAddUntilMenu(self, menu):
+        self._registerMenuCommand(
+            menu, 'addUntilParentMenu',
+            lambda: dict(
+                label='Add Until',
+                command=lambda: self.addUntil(query=False),
+            ),
+        )
 
     @pause
     def queryImage(self, sampling=Image.LANCZOS, imageFileName=None):
@@ -1705,9 +1569,8 @@ class Display:
                 "RGB", (self.width, self.height), colorTuple(self.backgroundColor)
             )
             try:
-                insertImage = Image.open(imageFileName).convert(
-                    "RGB"
-                )  # .resize((280,500), Image.BICUBIC)
+                with Image.open(imageFileName) as sourceImage:
+                    insertImage = sourceImage.convert("RGB")
                 iw, ih = insertImage.size
 
                 # insertImage should be resized so that it
@@ -1724,20 +1587,9 @@ class Display:
                     iw, ih = insertImage.size
                     tries += 1
                 insertImage.load()
-                iw, ih = insertImage.size
-                topX, topY, botX, botY = (0, 0, w, h)
-                if iw < w:
-                    delta = (w - iw) // 2
-                    topX += delta
-                    botX = iw + topX
-                if ih < h:
-                    delta = (h - ih) // 2
-                    topY += delta
-                    botY = ih + topY
-
-                self.image.paste(insertImage, (topX, topY, botX, botY))
+                self.image.paste(insertImage, _centered_image_box(insertImage.size, self.image.size))
                 return True, self.image, imageFileName
-            except:
+            except Exception:
                 print_exception()
                 messagebox.showerror("Error", "Unsupported file type!!!")
 
@@ -1785,63 +1637,41 @@ class Display:
 
         self.setDisplayElement(self.displayIndex)
 
+    @staticmethod
+    def _addScalingCommands(menu, callback):
+        """Register available Pillow scaling modes in their usual order."""
+        for name in ("LANCZOS", "BICUBIC", "BILINEAR", "NEAREST"):
+            if getattr(Image, name, None) is not None:
+                try:
+                    menu.add_command(
+                        label=f"{name.title()} Scaling",
+                        command=lambda name=name: callback(sampling=getattr(Image, name)),
+                    )
+                except (RuntimeError, TclError):
+                    logging.warning("Unable to register %s scaling menu command", name)
+
+    def _addScalingSubmenu(self, menu, label, callback):
+        """Create a scaling submenu under its owning menu."""
+        submenu = Menu(menu)
+        menu.add_cascade(label=label, menu=submenu)
+        self._addScalingCommands(submenu, callback)
+
     def addNewImageMenu(self, menu):
         if self.newImageParentMenu is None:
             self.newImageParentMenu = menu
 
-            addMenu = Menu(menu)
-            menu.add_cascade(label="New Image", menu=addMenu)
-
-            try:
-                if Image.LANCZOS is not None:
-                    addMenu.add_command(
-                        label="Lanczos Scaling",
-                        command=lambda: self.addImage(
-                            query=True, sampling=Image.LANCZOS
-                        ),
-                    )
-            except:
-                pass
-
-            try:
-                if Image.BICUBIC is not None:
-                    addMenu.add_command(
-                        label="Bicubic Scaling",
-                        command=lambda: self.addImage(
-                            query=True, sampling=Image.BICUBIC
-                        ),
-                    )
-            except:
-                pass
-
-            try:
-                if Image.BILINEAR is not None:
-                    addMenu.add_command(
-                        label="Bilinear Scaling",
-                        command=lambda: self.addImage(
-                            query=True, sampling=Image.BILINEAR
-                        ),
-                    )
-            except:
-                pass
-
-            try:
-                if Image.NEAREST is not None:
-                    addMenu.add_command(
-                        label="Nearest Scaling",
-                        command=lambda: self.addImage(
-                            query=True, sampling=Image.NEAREST
-                        ),
-                    )
-            except:
-                pass
+            self._addScalingSubmenu(
+                menu, "New Image", lambda **kwargs: self.addImage(query=True, **kwargs)
+            )
 
     def addAddImageMenu(self, menu):
-        if self.addImageParentMenu is None:
-            self.addImageParentMenu = menu
-            menu.add_command(
-                label="Add Image", command=lambda: self.addImage(query=False)
-            )
+        self._registerMenuCommand(
+            menu, 'addImageParentMenu',
+            lambda: dict(
+                label='Add Image',
+                command=lambda: self.addImage(query=False),
+            ),
+        )
 
     @pause
     def queryVideo(self, videoFileName=None):
@@ -1869,7 +1699,7 @@ class Display:
                     video = video.read()
 
                 self.lastVideoFileName = videoFileName
-            except:
+            except Exception:
                 print_exception()
                 messagebox.showerror("Error", "Unsupported file type!!!")
 
@@ -1899,44 +1729,9 @@ class Display:
         if self.newVideoParentMenu is None:
             self.newVideoParentMenu = menu
 
-            addMenu = Menu(menu)
-            menu.add_cascade(label="New Video", menu=addMenu)
-
-            try:
-                if Image.LANCZOS is not None:
-                    addMenu.add_command(
-                        label="Lanczos Scaling",
-                        command=lambda: self.addVideo(sampling=Image.LANCZOS),
-                    )
-            except:
-                pass
-
-            try:
-                if Image.BICUBIC is not None:
-                    addMenu.add_command(
-                        label="Bicubic Scaling",
-                        command=lambda: self.addVideo(sampling=Image.BICUBIC),
-                    )
-            except:
-                pass
-
-            try:
-                if Image.BILINEAR is not None:
-                    addMenu.add_command(
-                        label="Bilinear Scaling",
-                        command=lambda: self.addVideo(sampling=Image.BILINEAR),
-                    )
-            except:
-                pass
-
-            try:
-                if Image.NEAREST is not None:
-                    addMenu.add_command(
-                        label="Nearest Scaling",
-                        command=lambda: self.addVideo(sampling=Image.NEAREST),
-                    )
-            except:
-                pass
+            self._addScalingSubmenu(
+                menu, "New Video", lambda **kwargs: self.addVideo(**kwargs)
+            )
 
     @pause
     def exportImage(self):
@@ -1973,6 +1768,7 @@ class Display:
     @pause
     @undoable
     def delete(self):
+        self._releasePlaylistVideos((self.displayElements[self.displayIndex],))
         del self.displayElements[self.displayIndex]
         if len(self.displayElements) == 0:
             self.displayElements.append(TestDisplayElement())
@@ -1981,6 +1777,7 @@ class Display:
 
     @pause
     def deleteAll(self):
+        self._releasePlaylistVideos(self.displayElements)
         self.displayElements[:] = []
         self.displayElements.append(TestDisplayElement())
         self.setDisplayElement(self.displayIndex)
@@ -1997,167 +1794,44 @@ class Display:
     def move(self, direction):
         oldIndex = self.displayIndex
         newIndex = oldIndex + direction
-        if 0 <= newIndex < len(self.displayElements):
-            self.displayElements[newIndex], self.displayElements[oldIndex] = (
-                self.displayElements[oldIndex],
-                self.displayElements[newIndex],
-            )
+        if 0 <= newIndex < len(self.displayElements) and newIndex != oldIndex:
+            self.displayElements.insert(newIndex, self.displayElements.pop(oldIndex))
             self.setDisplayElement(newIndex)
         else:
             self.cancelUndo = True
 
+    @pause
+    def reorderPlaylist(self, source, target):
+        if not (0 <= source < len(self.displayElements) and
+                0 <= target < len(self.displayElements)) or source == target:
+            return
+        self.setDisplayElementUpdateUndo(source)
+        self.move(target - source)
+
     def addMoveUpMenu(self, menu):
-        if self.moveUpParentMenu is None:
-            self.moveUpParentMenu = menu
-            menu.add_command(
-                label="Move Up", command=lambda: self.move(-1), accelerator="CTRL-UP"
-            )
+        self._registerMenuCommand(
+            menu, 'moveUpParentMenu',
+            lambda: dict(
+                label='Move Up',
+                command=lambda: self.move(-1),
+                accelerator='CTRL-UP',
+            ),
+        )
 
     def addMoveDownMenu(self, menu):
-        if self.moveDownParentMenu is None:
-            self.moveDownParentMenu = menu
-            menu.add_command(
-                label="Move Down",
+        self._registerMenuCommand(
+            menu, 'moveDownParentMenu',
+            lambda: dict(
+                label='Move Down',
                 command=lambda: self.move(+1),
-                accelerator="CTRL-DOWN",
-            )
+                accelerator='CTRL-DOWN',
+            ),
+        )
 
     def updateFromDisplayElement(self):
         de = self.displayElements[self.displayIndex]
 
-        if isinstance(de, VideoDisplayElement):
-            # disable text and image
-
-            self.menu.entryconfigure(3, state="disabled")
-            self.menu.entryconfigure(4, state="disabled")
-            self.menu.entryconfigure(5, state="normal")
-        elif isinstance(de, ImageDisplayElement):
-            # disable text and video
-            self.menu.entryconfigure(3, state="disabled")
-            self.menu.entryconfigure(4, state="normal")
-            self.menu.entryconfigure(5, state="disabled")
-        elif isinstance(de, TextDisplayElement):
-            # disable image and video
-            self.menu.entryconfigure(3, state="normal")
-            self.menu.entryconfigure(4, state="disabled")
-            self.menu.entryconfigure(5, state="disabled")
-        elif isinstance(de, TestDisplayElement):
-            # disable text, image and video
-            self.menu.entryconfigure(3, state="disabled")
-            self.menu.entryconfigure(4, state="disabled")
-            self.menu.entryconfigure(5, state="disabled")
-
-        try:
-            if isinstance(de.data, str):
-                self.setFontText(de.data, passToDisplayElement=False)
-        except:
-            print_exception("setFontText")
-
-        try:
-            self.setAdjYText(de.adjYText, passToDisplayElement=False)
-        except:
-            print_exception("setAdjYText")
-
-        try:
-            self.setAdjHeightText(de.adjHeightText, passToDisplayElement=False)
-        except:
-            print_exception("setAdjHeightText")
-
-        try:
-            self.setFontPath(de.fontPath, passToDisplayElement=False)
-        except:
-            print_exception("setFontPath")
-
-        try:
-            self.setStartIndex(de.startIndex, passToDisplayElement=False)
-        except:
-            print_exception("setStartIndex")
-
-        try:
-            self.setRepeatCnt(de.repeat, passToDisplayElement=False)
-        except:
-            print_exception("setRepeatCnt")
-
-        try:
-            self.setStopIndex(de.stopIndex, passToDisplayElement=False)
-        except:
-            print_exception("setStopIndex")
-
-        try:
-            self.setMaxIndex(de.maxIndex, passToDisplayElement=False)
-        except:
-            print_exception("setMaxIndex")
-
-        try:
-            self.setCropTop(de.cropTop, passToDisplayElement=False)
-        except:
-            print_exception("setCropTop")
-
-        try:
-            self.setCropBottom(de.cropBottom, passToDisplayElement=False)
-        except:
-            print_exception("setCropBottom")
-
-        try:
-            self.setCropLeft(de.cropLeft, passToDisplayElement=False)
-        except:
-            print_exception("setCropLeft")
-
-        try:
-            self.setCropRight(de.cropRight, passToDisplayElement=False)
-        except:
-            print_exception("setCropRight")
-
-        try:
-            self.setCropWidth(de.videoWidth, passToDisplayElement=False)
-        except:
-            print_exception("setCropWidth")
-
-        try:
-            self.setCropHeight(de.videoHeight, passToDisplayElement=False)
-        except:
-            print_exception("setCropHeight")
-
-        try:
-            self.setTransIn(de.transIn, passToDisplayElement=False)
-        except:
-            print_exception("setTransIn")
-
-        try:
-            self.setTransOut(de.transOut, passToDisplayElement=False)
-        except:
-            print_exception("setTransOut")
-
-        try:
-            self.fontAntiAliasing.set(de.antiAliasing)
-        except:
-            print_exception("fontAntiAliasing")
-
-        try:
-            self.setForegroundColor(de.foregroundColor, passToDisplayElement=False)
-        except:
-            print_exception("setForegroundColor")
-
-        try:
-            self.setBackgroundColor(de.backgroundColor, passToDisplayElement=False)
-        except:
-            print_exception("setBackgroundColor")
-
-        try:
-            self.setForegroundColor(de.topColor, passToDisplayElement=False)
-        except:
-            print_exception("setTopColor")
-
-        try:
-            self.setBackgroundColor(de.bottomColor, passToDisplayElement=False)
-        except:
-            print_exception("setBottomColor")
-
-        if not self.animate:
-            try:
-                self.setDuration(de.getDuration(), passToDisplayElement=False)
-            except:
-                print_exception("setDuration")
+        sync_editor(self, de, print_exception)
 
     @noEditMode
     def setDisplayElement(self, index):
@@ -2166,9 +1840,7 @@ class Display:
         index = max(index, 0)
         self.displayIndex = index
         self.updateFromDisplayElement()
-        self.updateListBox()
-        if not self.animate:
-            self.paint()
+        self._refreshPlaylist()
 
     def prior(self):
         self.setDisplayElement(self.displayIndex - 1)
@@ -2185,12 +1857,14 @@ class Display:
     @updateUndoMenu
     def setDisplayElementUpdateUndo(self, index):
         self.setDisplayElement(index)
-        self.undos[self.undosIndex] = (
-            self.displayIndex,
-            Vars.UNDO_CHANGE,
-            copy.deepcopy(self.displayElements[self.displayIndex]),
-        )
+        undo_history.replace_current(self)
         self.paint(force=True)
+
+    def _refreshPlaylist(self):
+        """Refresh playlist entries and repaint only when playback is paused."""
+        self.updateListBox()
+        if not self.animate:
+            self.paint()
 
     def updateListBox(self):
         # clear
@@ -2207,6 +1881,7 @@ class Display:
                 button.config(
                     command=lambda index=index: self.setDisplayElementUpdateUndo(index)
                 )
+                self.listbox.bind_drag(button, index, self.reorderPlaylist)
                 index += 1
             self.listbox.scroll_to(self.displayIndex)
 
@@ -2222,78 +1897,65 @@ class Display:
                 getattr(self.displayElements[self.displayIndex], funcName)()
 
             if update:
-                self.updateListBox()
-                if not self.animate:
-                    self.paint()
-        except:
+                self._refreshPlaylist()
+        except Exception:
             self.cancelUndo = True
             print_exception(funcName)
 
-    def addFontMenus(self, menu):
-        if self.fontParentMenu is None:
-            self.fontParentMenu = menu
-            fontsmenu = Menu(menu)
-            menu.add_cascade(label="Fonts", menu=fontsmenu)
-            fontCount = 0
-            for fontPath in Vars.fonts:
-                fontsmenu.add_radiobutton(
-                    label=basenameNoExt(fontPath),
-                    variable=self.fontIndex,
-                    value=fontCount,
-                )
-                fontCount += 1
+    def addFontChooser(self, menu, element_type):
+        menu.add_command(label="Select Font...", command=self.queryFont)
+        if not hasattr(self, "fontChooserMenus"):
+            self.fontChooserMenus = []
+        self.fontChooserMenus.append((menu, menu.index("end"), element_type))
 
-            for dName, _sdName, fList in os.walk("/usr/share/fonts/"):
-                for fileName in fList:
-                    if fnmatch.fnmatch(fileName, "*Sans*.ttf") and not re.match(
-                        ".*(armenian|georgian|hebrew|ethiopic|arabic|japanese).*",
-                        fileName,
-                        re.I,
-                    ):
-                        fontPath = "%s/%s" % (dName, fileName)
-                        try:
-                            Vars.fonts.index(fontPath)
-                        except:
-                            Vars.fonts.append(fontPath)
-                            fontsmenu.add_radiobutton(
-                                label=basenameNoExt(fontPath),
-                                variable=self.fontIndex,
-                                value=fontCount,
-                            )
-                            fontCount += 1
+    def updateFontChooserMenus(self):
+        element = (self.displayElements[self.displayIndex]
+                   if 0 <= self.displayIndex < len(self.displayElements) else None)
+        for menu, index, element_type in getattr(self, "fontChooserMenus", []):
+            enabled = isinstance(element, element_type)
+            label = f"Font: {font_name(element.fontPath)}..." if enabled else "Select Font..."
+            menu.entryconfigure(index, label=label, state="normal" if enabled else "disabled")
 
-            for dName, _sdName, fList in os.walk("/home/pi/.fonts/"):
-                for fileName in fList:
-                    if fnmatch.fnmatch(fileName, "*.ttf") and not re.match(
-                        ".*problem.*", dName
-                    ):
-                        fontPath = "%s/%s" % (dName, fileName)
-                        try:
-                            Vars.fonts.index(fontPath)
-                        except:
-                            Vars.fonts.append(fontPath)
-                            fontsmenu.add_radiobutton(
-                                label=basenameNoExt(fontPath),
-                                variable=self.fontIndex,
-                                value=fontCount,
-                            )
-                            fontCount += 1
+    def updateTextMenuLabels(self):
+        self.updateTextAnimationSpeedMenu()
+        self.updateFontChooserMenus()
 
-            # add command to each font menu radiobutton
-            # need to do it here since fonts needs to
-            # be fully populated when adding the command
-            # due to closure rules
-            lastIndex = fontsmenu.index("end")
-            fontIndex = 0
-            for menuIndex in range(lastIndex + 1):
-                if re.match(".*radio.*", fontsmenu.type(menuIndex)):
-                    fontsmenu.entryconfigure(
-                        menuIndex,
-                        command=lambda fontIndex=fontIndex: self.callDisplayElementFunc(
-                            "setFontPath", Vars.fonts[fontIndex]
-                        ),
-                    )
-                    fontIndex += 1
+    def queryFont(self):
+        if not 0 <= self.displayIndex < len(self.displayElements):
+            return False
+        element = self.displayElements[self.displayIndex]
+        if not isinstance(element, (TextDisplayElement, UntilDisplayElement)):
+            return False
+        was_animated = self.animate
+        self.setAnimation(False)
+        try:
+            dialog = FontDialog(self.root, element, Vars.fonts)
+            if dialog.value is not None and dialog.value != element.fontPath:
+                self.setFontPath(dialog.value)
+                self.updateFontChooserMenus()
+                return True
+            return False
+        finally:
+            self.setAnimation(was_animated)
+
+    def discoverFonts(self):
+        """Populate the font chooser catalog without creating a submenu."""
+        for dName, _sdName, fList in os.walk("/usr/share/fonts/"):
+            for fileName in fList:
+                if fnmatch.fnmatch(fileName, "*Sans*.ttf") and not re.match(
+                    ".*(armenian|georgian|hebrew|ethiopic|arabic|japanese).*",
+                    fileName, re.I,
+                ):
+                    fontPath = os.path.join(dName, fileName)
+                    if fontPath not in Vars.fonts:
+                        Vars.fonts.append(fontPath)
+
+        for dName, _sdName, fList in os.walk("/home/pi/.fonts/"):
+            for fileName in fList:
+                if fnmatch.fnmatch(fileName, "*.ttf") and not re.match(".*problem.*", dName):
+                    fontPath = os.path.join(dName, fileName)
+                    if fontPath not in Vars.fonts:
+                        Vars.fonts.append(fontPath)
 
     def addAntiAliasingMenu(self, menu):
         if self.antiAliasParentMenu is None:
@@ -2308,58 +1970,45 @@ class Display:
                 offvalue=False,
             )
 
-    def setAdjYText(self, adjYText, passToDisplayElement=True):
-        self.adjYText = adjYText
-
+    def _setTextAdjustment(self, field, setter, value, label, passToDisplayElement):
+        setattr(self, field, value)
         if passToDisplayElement:
-            self.callDisplayElementFunc("setAdjYText", adjYText)
+            self.callDisplayElementFunc(setter, value)
+        menu = getattr(self, field + "ParentMenu")
+        if menu is not None:
+            menu.entryconfigure(getattr(self, field + "MenuIndex"), label="%s: %d px" % (label, value))
 
-        if self.adjYTextParentMenu is not None:
-            self.adjYTextParentMenu.entryconfigure(
-                4, label="Adjust Y Offset: %d px" % self.adjYText
-            )
+    def setAdjYText(self, adjYText, passToDisplayElement=True):
+        self._setTextAdjustment("adjYText", "setAdjYText", adjYText, "Adjust Y Offset", passToDisplayElement)
 
     def queryAdjYText(self):
-        dialog = NumberDialog(
-            self.root,
+        self._queryNumericProperty(
+            self.setAdjYText,
             self.adjYText,
-            title="Adjust Y Offset",
-            label="Pixels:",
-            from_=-(min(self.numPixelsY * 5, self.height // 2)),
+            title='Adjust Y Offset',
+            label='Pixels:',
+            from_=-min(self.numPixelsY * 5, self.height // 2),
             to=min(self.numPixelsY * 5, self.height // 2),
         )
-
-        if dialog.value is not None:
-            self.setAdjYText(dialog.value)
 
     def addAdjYTextMenu(self, menu):
         if self.adjYTextParentMenu is None:
             self.adjYTextParentMenu = menu
             menu.add_command(label="Adjust Y Offset: 0 px", command=self.queryAdjYText)
+            self.adjYTextMenuIndex = menu.index("end")
 
     def setAdjHeightText(self, adjHeightText, passToDisplayElement=True):
-        self.adjHeightText = adjHeightText
-
-        if passToDisplayElement:
-            self.callDisplayElementFunc("setAdjHeightText", adjHeightText)
-
-        if self.adjHeightTextParentMenu is not None:
-            self.adjHeightTextParentMenu.entryconfigure(
-                5, label="Adjust Text Height: %d px" % self.adjHeightText
-            )
+        self._setTextAdjustment("adjHeightText", "setAdjHeightText", adjHeightText, "Adjust Text Height", passToDisplayElement)
 
     def queryAdjHeightText(self):
-        dialog = NumberDialog(
-            self.root,
+        self._queryNumericProperty(
+            self.setAdjHeightText,
             self.adjHeightText,
-            title="Adjust Height Offset",
-            label="Pixels:",
-            from_=-(min(self.numPixelsY * 5, self.height // 2)),
+            title='Adjust Height Offset',
+            label='Pixels:',
+            from_=-min(self.numPixelsY * 5, self.height // 2),
             to=min(self.numPixelsY * 5, self.height // 2),
         )
-
-        if dialog.value is not None:
-            self.setAdjHeightText(dialog.value)
 
     def addAdjHeightTextMenu(self, menu):
         if self.adjHeightTextParentMenu is None:
@@ -2368,6 +2017,7 @@ class Display:
                 label="Adjust Height Offset: 0 px",
                 command=self.queryAdjHeightText,
             )
+            self.adjHeightTextMenuIndex = menu.index("end")
 
     def setFontText(self, fontText, passToDisplayElement=True):
         self.fontText = fontText
@@ -2384,140 +2034,78 @@ class Display:
             self.fontIndex.set(newIndex)  # will update menu too
             if passToDisplayElement:
                 self.callDisplayElementFunc("setFontPath", fontPath)
-        except:
+        except Exception:
             print_exception()
+
+    def _setVideoProperty(self, value, variableName, setterName,
+                          passToDisplayElement, menuIndex=None, menuLabel=None):
+        if value is None:
+            return
+        variable = getattr(self, variableName)
+        variable.set(value)
+        if menuIndex is not None and self.videoMenu is not None:
+            self.videoMenu.entryconfigure(
+                menuIndex, label="%s: %d" % (menuLabel, variable.get())
+            )
+        if passToDisplayElement:
+            self.callDisplayElementFunc(setterName, value)
 
     def getRepeatCnt(self):
         return self.repeatCnt.get()
 
     def setRepeatCnt(self, repeatCnt, passToDisplayElement=True):
-        if repeatCnt is not None:
-            self.repeatCnt.set(repeatCnt)  # will update menu too
-
-            if self.videoMenu is not None:
-                self.videoMenu.entryconfigure(
-                    1, label="Repeat Cnt: %d" % self.repeatCnt.get()
-                )
-
-            if passToDisplayElement:
-                self.callDisplayElementFunc("setRepeatCnt", repeatCnt)
+        self._setVideoProperty(repeatCnt, 'repeatCnt', "setRepeatCnt", passToDisplayElement, 1, 'Repeat Cnt')
 
     def getStartIndex(self):
         return self.startIndex.get()
 
     def setStartIndex(self, startIndex, passToDisplayElement=True):
-        if startIndex is not None:
-            self.startIndex.set(startIndex)  # will update menu too
-
-            if self.videoMenu is not None:
-                self.videoMenu.entryconfigure(
-                    2, label="Start Index: %d" % self.startIndex.get()
-                )
-
-            if passToDisplayElement:
-                self.callDisplayElementFunc("setStartIndex", startIndex)
+        self._setVideoProperty(startIndex, 'startIndex', "setStartIndex", passToDisplayElement, 2, 'Start Index')
 
     def getStopIndex(self):
         return self.stopIndex.get()
 
     def setStopIndex(self, stopIndex, passToDisplayElement=True):
-        if stopIndex is not None:
-            self.stopIndex.set(stopIndex)  # will update menu too
-
-            if self.videoMenu is not None:
-                self.videoMenu.entryconfigure(
-                    3, label="Stop Index: %d" % self.stopIndex.get()
-                )
-
-            if passToDisplayElement:
-                self.callDisplayElementFunc("setStopIndex", stopIndex)
+        self._setVideoProperty(stopIndex, 'stopIndex', "setStopIndex", passToDisplayElement, 3, 'Stop Index')
 
     def setMaxIndex(self, maxIndex, passToDisplayElement=True):
-        if maxIndex is not None:
-            self.maxIndex.set(maxIndex)  # will update menu too
-
-            if passToDisplayElement:
-                self.callDisplayElementFunc("setMaxIndex", maxIndex)
+        self._setVideoProperty(maxIndex, 'maxIndex', "setMaxIndex", passToDisplayElement)
 
     def getCropTop(self):
         return self.cropTop.get()
 
     def setCropTop(self, cropTop, passToDisplayElement=True):
-        if cropTop is not None:
-            self.cropTop.set(cropTop)  # will update menu too
-
-            if self.videoMenu is not None:
-                self.videoMenu.entryconfigure(
-                    4, label="Crop Top Pixels: %d" % self.cropTop.get()
-                )
-
-            if passToDisplayElement:
-                self.callDisplayElementFunc("setCropTop", cropTop)
+        self._setVideoProperty(cropTop, 'cropTop', "setCropTop", passToDisplayElement, 4, 'Crop Top Pixels')
 
     def getCropBottom(self):
         return self.cropBottom.get()
 
     def setCropBottom(self, cropBottom, passToDisplayElement=True):
-        if cropBottom is not None:
-            self.cropBottom.set(cropBottom)  # will update menu too
-
-            if self.videoMenu is not None:
-                self.videoMenu.entryconfigure(
-                    5, label="Crop Bottom Pixels: %d" % self.cropBottom.get()
-                )
-
-            if passToDisplayElement:
-                self.callDisplayElementFunc("setCropBottom", cropBottom)
+        self._setVideoProperty(cropBottom, 'cropBottom', "setCropBottom", passToDisplayElement, 5, 'Crop Bottom Pixels')
 
     def getCropLeft(self):
         return self.cropLeft.get()
 
     def setCropLeft(self, cropLeft, passToDisplayElement=True):
-        if cropLeft is not None:
-            self.cropLeft.set(cropLeft)  # will update menu too
-
-            if self.videoMenu is not None:
-                self.videoMenu.entryconfigure(
-                    6, label="Crop Left Pixels: %d" % self.cropLeft.get()
-                )
-
-            if passToDisplayElement:
-                self.callDisplayElementFunc("setCropLeft", cropLeft)
+        self._setVideoProperty(cropLeft, 'cropLeft', "setCropLeft", passToDisplayElement, 6, 'Crop Left Pixels')
 
     def getCropRight(self):
         return self.cropRight.get()
 
     def setCropRight(self, cropRight, passToDisplayElement=True):
-        if cropRight is not None:
-            self.cropRight.set(cropRight)  # will update menu too
-
-            if self.videoMenu is not None:
-                self.videoMenu.entryconfigure(
-                    7, label="Crop Right Pixels: %d" % self.cropRight.get()
-                )
-
-            if passToDisplayElement:
-                self.callDisplayElementFunc("setCropRight", cropRight)
+        self._setVideoProperty(cropRight, 'cropRight', "setCropRight", passToDisplayElement, 7, 'Crop Right Pixels')
 
     def getCropWidth(self):
         return self.cropWidth.get()
 
     def setCropWidth(self, cropWidth, passToDisplayElement=True):
-        if cropWidth is not None:
-            self.cropWidth.set(cropWidth)  # will update menu too
-
-            if passToDisplayElement:
-                self.callDisplayElementFunc("setCropWidth", cropWidth)
+        self._setVideoProperty(cropWidth, 'cropWidth', "setCropWidth", passToDisplayElement)
 
     def getCropHeight(self):
         return self.cropHeight.get()
 
     def setCropHeight(self, cropHeight, passToDisplayElement=True):
-        if cropHeight is not None:
-            self.cropHeight.set(cropHeight)  # will update menu too
-
-            if passToDisplayElement:
-                self.callDisplayElementFunc("setCropHeight", cropHeight)
+        self._setVideoProperty(cropHeight, 'cropHeight', "setCropHeight", passToDisplayElement)
 
     def getTransIn(self):
         global transIns
@@ -2526,59 +2114,68 @@ class Display:
         ti.steps = self.transInSteps
         return ti
 
+    def _setTransition(self, direction, transition, presets, passToDisplayElement):
+        if transition is None:
+            return
+        for index, preset in enumerate(presets):
+            if transition.name == preset.name:
+                break
+        else:
+            return
+
+        prefix = "trans" + direction
+        getattr(self, prefix + "Index").set(index)
+        setattr(self, prefix + "Duration", transition.duration)
+        setattr(self, prefix + "Steps", transition.steps)
+        getattr(self, prefix + "UseOther").set(transition.useOther)
+        menu = getattr(self, prefix + "Menu")
+        if menu is not None:
+            menu.entryconfigure(1, label="Speed: %d ms" % transition.duration)
+            menu.entryconfigure(2, label="Steps: %d" % transition.steps)
+        if passToDisplayElement:
+            self.callDisplayElementFunc("setTrans" + direction, transition)
+
     def setTransIn(self, transIn, passToDisplayElement=True):
-        if transIn is not None:
-            newIndex = None
-            for index in range(len(transIns)):  # pylint: disable=consider-using-enumerate
-                if transIn.name == transIns[index].name:
-                    newIndex = index
-                    break
-
-        if newIndex is not None:
-            self.transInIndex.set(newIndex)  # will update menu too
-
-            self.transInDuration = transIn.duration
-            self.transInSteps = transIn.steps
-            self.transInUseOther.set(transIn.useOther)
-
-            if self.transInMenu is not None:
-                self.transInMenu.entryconfigure(
-                    1, label="Speed: %d ms" % transIn.duration
-                )
-                self.transInMenu.entryconfigure(2, label="Steps: %d" % transIn.steps)
-
-            if passToDisplayElement:
-                self.callDisplayElementFunc("setTransIn", transIn)
+        self._setTransition("In", transIn, transIns, passToDisplayElement)
 
     def getTransOut(self):
         global transOuts
         return transOuts[self.transOutIndex.get()]
 
     def setTransOut(self, transOut, passToDisplayElement=True):
-        if transOut is not None:
-            newIndex = None
-            for index in range(len(transOuts)):  # pylint: disable=consider-using-enumerate
-                if transOut.name == transOuts[index].name:
-                    newIndex = index
-                    break
+        self._setTransition("Out", transOut, transOuts, passToDisplayElement)
 
-            if newIndex is not None:
-                self.transOutIndex.set(newIndex)  # will update menu too
+    def updateTextAnimationSpeedMenu(self):
+        menu = getattr(self, "textAnimationSpeedMenu", None)
+        if menu is None:
+            return
+        element = (self.displayElements[self.displayIndex]
+                   if 0 <= self.displayIndex < len(self.displayElements) else None)
+        enabled = isinstance(element, TextDisplayElement) and element.wordsPerLine
+        label = "Drop Animation Speed..."
+        if enabled:
+            speed = element.animationSpeed
+            description = ("Very Fast" if speed <= 5 else "Fast" if speed < 20
+                           else "Normal" if speed == 20 else "Slow" if speed < 100
+                           else "Very Slow")
+            label = f"Drop Animation Speed: {speed} ms ({description})..."
+        menu.entryconfigure(self.textAnimationSpeedIndex, label=label,
+                            state="normal" if enabled else "disabled")
 
-                self.transOutDuration = transOut.duration
-                self.transOutSteps = transOut.steps
-                self.transOutUseOther.set(transOut.useOther)
-
-                if self.transOutMenu is not None:
-                    self.transOutMenu.entryconfigure(
-                        1, label="Speed: %d ms" % transOut.duration
-                    )
-                    self.transOutMenu.entryconfigure(
-                        2, label="Steps: %d" % transOut.steps
-                    )
-
-                if passToDisplayElement:
-                    self.callDisplayElementFunc("setTransOut", transOut)
+    @pause
+    def queryTextAnimationSpeed(self):
+        element = self.displayElements[self.displayIndex]
+        if not isinstance(element, TextDisplayElement) or not element.wordsPerLine:
+            return False
+        dialog = NumberDialog(self.root, element.animationSpeed,
+                              title="Drop Animation Speed",
+                              label="Milliseconds per frame (lower is faster):",
+                              from_=1, to=200)
+        if dialog.value is not None:
+            self.callDisplayElementFunc("setAnimationSpeed", dialog.value)
+            self.updateTextAnimationSpeedMenu()
+            return True
+        return False
 
     @pause
     def queryText(self):
@@ -2596,45 +2193,115 @@ class Display:
             menu.add_command(command=self.queryText)
             self.setFontText(self.fontText, passToDisplayElement=False)
 
+    @pause
+    def queryUntil(self):
+        current = ""
+        try:
+            element = self.displayElements[self.displayIndex]
+            if isinstance(element, UntilDisplayElement):
+                current = element.data.strftime("%m/%d")
+        except (IndexError, AttributeError, TypeError):
+            pass
+
+        dialog = TextDialog(
+            self.root, title="Enter Holiday Month/Day (MM/DD)", text=current
+        )
+        if dialog.text is None:
+            return False
+
+        value = dialog.text.strip()
+        try:
+            # Validate month/day independently of the current year so dates such
+            # as 02/29 remain valid recurring holidays.
+            month, day = map(int, value.split("/"))
+            calendar_date(f"{month}/{day}")
+        except ValueError:
+            messagebox.showerror(
+                "Invalid Holiday Date",
+                "Enter the holiday as month/day, for example 12/25.",
+                parent=self.root,
+            )
+            return False
+
+        self.callDisplayElementFunc("setDate", value)
+        if self.setUntilParentMenu is not None and self.setUntilMenuIndex is not None:
+            self.setUntilParentMenu.entryconfigure(
+                self.setUntilMenuIndex, label="Holiday Date: %s" % value
+            )
+        return True
+
+    @pause
+    def queryUntilName(self):
+        current = "holiday"
+        try:
+            element = self.displayElements[self.displayIndex]
+            if isinstance(element, UntilDisplayElement):
+                current = element.holidayName
+        except (IndexError, AttributeError, TypeError):
+            pass
+
+        dialog = TextDialog(self.root, title="Enter Holiday Name", text=current)
+        if dialog.text is None:
+            return False
+
+        value = dialog.text.strip()
+        if not value:
+            messagebox.showerror(
+                "Invalid Holiday Name",
+                "Enter a holiday name, for example Christmas.",
+                parent=self.root,
+            )
+            return False
+
+        self.callDisplayElementFunc("setHolidayName", value)
+        if self.setUntilParentMenu is not None and self.setUntilNameMenuIndex is not None:
+            self.setUntilParentMenu.entryconfigure(
+                self.setUntilNameMenuIndex, label="Holiday Name: %s" % value
+            )
+        return True
+
+    def addSetUntilMenu(self, menu):
+        if self.setUntilParentMenu is None:
+            self.setUntilParentMenu = menu
+            menu.add_command(label="Holiday Date: Enter MM/DD", command=self.queryUntil)
+            # Tk menus have a tear-off entry at index 0 by default. Store the
+            # actual command-entry index rather than assuming it is zero.
+            self.setUntilMenuIndex = menu.index("end")
+            menu.add_command(label="Holiday Name: holiday", command=self.queryUntilName)
+            self.setUntilNameMenuIndex = menu.index("end")
+
     def getForegroundColor(self):
         return self.foregroundColor
 
-    def setForegroundColor(self, foregroundColor, passToDisplayElement=True):
-        self.foregroundColor = foregroundColor
-
+    def _setColor(self, attribute, setter, menuIndex, color, passToDisplayElement):
+        """Update a controller color, its element and its menu entry."""
+        setattr(self, attribute, color)
         if passToDisplayElement:
-            self.callDisplayElementFunc("setForegroundColor", foregroundColor)
+            self.callDisplayElementFunc(setter, color)
 
+        currentColor = getattr(self, attribute)
         if self.colorMenu is not None:
-            cc = contrastColor(self.foregroundColor)
+            cc = contrastColor(currentColor)
+            menuColor = colorString(currentColor)
             self.colorMenu.entryconfigure(
-                1,
+                menuIndex,
                 foreground=cc,
                 activeforeground=cc,
-                background=colorString(self.foregroundColor),
-                activebackground=colorString(self.foregroundColor),
+                background=menuColor,
+                activebackground=menuColor,
             )
-        self.foregroundColor = colorTuple(self.foregroundColor)
+        setattr(self, attribute, colorTuple(currentColor))
+
+    def setForegroundColor(self, foregroundColor, passToDisplayElement=True):
+        self._setColor("foregroundColor", "setForegroundColor", 1,
+                       foregroundColor, passToDisplayElement)
 
     def getBackgroundColor(self):
         return self.backgroundColor
 
     def setBackgroundColor(self, backgroundColor, passToDisplayElement=True):
-        self.backgroundColor = backgroundColor
-
-        if passToDisplayElement:
-            self.callDisplayElementFunc("setBackgroundColor", backgroundColor)
-
-        if self.colorMenu is not None:
-            cc = contrastColor(self.backgroundColor)
-            self.colorMenu.entryconfigure(
-                2,
-                foreground=cc,
-                activeforeground=cc,
-                background=colorString(self.backgroundColor),
-                activebackground=colorString(self.backgroundColor),
-            )
-        self.backgrounColor = colorTuple(self.backgroundColor)
+        self._setColor("backgroundColor", "setBackgroundColor", 2,
+                       backgroundColor, passToDisplayElement)
 
     def swapColors(self):
         (foregroundColor, backgroundColor) = (
@@ -2756,17 +2423,11 @@ class Display:
                         ],
                         fill=color,
                     )
-                    color = colorTuple(color)
-                    # self.strip.setPixelColor(GRID2LED[ix][iy],
-                    #                          Color(color[0],
-                    #                                color[1],
-                    #                                color[2]))
 
                     py += stepY
                     iy += 1
                 px += stepX
                 ix += 1
-            # self.strip.show()
 
     def getColorMenu(self, menu):
         if self.colorMenu is None:
@@ -2793,56 +2454,6 @@ class Display:
                 command=lambda: self.setGrabBackgroundFromGrid(True),
             )
 
-            # forePaletteMenu = Menu(menu)
-            # self.colorMenu.add_cascade(
-            #     label="Foreground From Palette", menu=forePaletteMenu
-            # )
-            # forePaletteMenu.add_command(
-            #     label="Reds", command=lambda: self.redsPalette(Vars.FOREGROUND)
-            # )
-            # forePaletteMenu.add_command(
-            #     label="Oranges", command=lambda: self.orangesPalette(Vars.FOREGROUND)
-            # )
-            # forePaletteMenu.add_command(
-            #     label="Yellows", command=lambda: self.yellowsPalette(Vars.FOREGROUND)
-            # )
-            # forePaletteMenu.add_command(
-            #     label="Greens", command=lambda: self.greensPalette(Vars.FOREGROUND)
-            # )
-            # forePaletteMenu.add_command(
-            #     label="LightBlues", command=lambda: self.lightBluesPalette(Vars.FOREGROUND)
-            # )
-            # forePaletteMenu.add_command(
-            #     label="Blues", command=lambda: self.bluesPalette(Vars.FOREGROUND)
-            # )
-            # forePaletteMenu.add_command(
-            #     label="Violets", command=lambda: self.violetsPalette(Vars.FOREGROUND)
-            # )
-            # backPaletteMenu = Menu(menu)
-            # self.colorMenu.add_cascade(
-            #     label="Background From Palette", menu=backPaletteMenu
-            # )
-            # backPaletteMenu.add_command(
-            #     label="Reds", command=lambda: self.redsPalette(Vars.BACKGROUND)
-            # )
-            # backPaletteMenu.add_command(
-            #     label="Oranges", command=lambda: self.orangesPalette(Vars.BACKGROUND)
-            # )
-            # backPaletteMenu.add_command(
-            #     label="Yellows", command=lambda: self.yellowsPalette(Vars.BACKGROUND)
-            # )
-            # backPaletteMenu.add_command(
-            #     label="Greens", command=lambda: self.greensPalette(Vars.BACKGROUND)
-            # )
-            # backPaletteMenu.add_command(
-            #     label="LightBlues", command=lambda: self.lightBluesPalette(Vars.BACKGROUND)
-            # )
-            # backPaletteMenu.add_command(
-            #     label="Blues", command=lambda: self.bluesPalette(Vars.BACKGROUND)
-            # )
-            # backPaletteMenu.add_command(
-            #     label="Violets", command=lambda: self.violetsPalette(Vars.BACKGROUND)
-            # )
 
             # set the menu items to the proper color
             self.setForegroundColor(self.foregroundColor)
@@ -2955,14 +2566,10 @@ class Display:
                 self.animationMenu.entryconfigure(5, label="Start Auto Sunset/Sunrise")
 
     def queryDuration(self):
-        dialog = NumberDialog(
-            self.root,
-            self.duration,
-            title="Set Animation Duration/Speed",
-            from_=self.minDuration,
+        self._queryNumericProperty(
+            self.setDuration, self.duration,
+            title="Set Animation Duration/Speed", from_=self.minDuration,
         )
-        if dialog.value is not None:
-            self.setDuration(dialog.value)
 
     def getAnimationMenu(self, menu):
         if self.animationMenu is None:
@@ -2989,191 +2596,138 @@ class Display:
 
     @pause
     def queryTransInDuration(self):
-        dialog = NumberDialog(
-            self.root,
+        self._queryNumericProperty(
+            self.setTransInDuration,
             self.transInDuration,
-            title="Set Transition Speed",
-            label="Speed:",
+            title='Set Transition Speed',
+            label='Speed:',
             from_=self.minDuration,
         )
-        if dialog.value is not None:
-            self.setTransInDuration(dialog.value)
 
     @pause
     def queryTransOutDuration(self):
-        dialog = NumberDialog(
-            self.root,
+        self._queryNumericProperty(
+            self.setTransOutDuration,
             self.transOutDuration,
-            title="Set Transition Speed",
-            label="Speed:",
+            title='Set Transition Speed',
+            label='Speed:',
             from_=self.minDuration,
         )
-        if dialog.value is not None:
-            self.setTransOutDuration(dialog.value)
+
+    @staticmethod
+    def _validateTransitionDuration(duration):
+        """Match .hol transition duration rules before mutating GUI state."""
+        if type(duration) is not int or duration < 0:
+            raise ValueError("transition duration must be a nonnegative integer")
+        return duration
+
+    def _setTransitionParameter(self, direction, parameter, value, passToDisplayElement):
+        """Apply a validated transition setting to the GUI, element, and presets."""
+        is_in = direction == "In"
+        setattr(self, "trans%s%s" % (direction, parameter), value)
+
+        if passToDisplayElement:
+            self.callDisplayElementFunc("setTrans%s%s" % (direction, parameter), value)
+
+        menu = self.transInMenu if is_in else self.transOutMenu
+        if menu is not None:
+            if parameter == "Duration":
+                menu.entryconfigure(1, label="Speed: %d ms" % value)
+            else:
+                menu.entryconfigure(2, label="Steps: %d" % value)
+
+        presets = transIns if is_in else transOuts
+        attribute = "duration" if parameter == "Duration" else "steps"
+        for transition in presets:
+            setattr(transition, attribute, value)
 
     def setTransInDuration(self, duration, passToDisplayElement=True):
-        self.transInDuration = duration
-
-        if passToDisplayElement:
-            self.callDisplayElementFunc("setTransInDuration", duration)
-
-        if self.transInMenu is not None:
-            self.transInMenu.entryconfigure(
-                1, label="Speed: %d ms" % self.transInDuration
-            )
-
-        for transIn in transIns:
-            transIn.duration = duration
+        duration = self._validateTransitionDuration(duration)
+        self._setTransitionParameter("In", "Duration", duration, passToDisplayElement)
 
     def setTransOutDuration(self, duration, passToDisplayElement=True):
-        self.transOutDuration = duration
-
-        if passToDisplayElement:
-            self.callDisplayElementFunc("setTransOutDuration", duration)
-
-        if self.transOutMenu is not None:
-            self.transOutMenu.entryconfigure(
-                1, label="Speed: %d ms" % self.transOutDuration
-            )
-
-        for transOut in transOuts:
-            transOut.duration = duration
+        duration = self._validateTransitionDuration(duration)
+        self._setTransitionParameter("Out", "Duration", duration, passToDisplayElement)
 
     @pause
     def queryTransInSteps(self):
-        dialog = NumberDialog(
-            self.root,
+        self._queryNumericProperty(
+            self.setTransInSteps,
             self.transInSteps,
-            label="Steps:",
+            label='Steps:',
+            from_=1,
             to=self.numPixelsX * self.numPixelsY,
         )
-        if dialog.value is not None:
-            self.setTransInSteps(dialog.value)
 
     @pause
     def queryTransOutSteps(self):
-        dialog = NumberDialog(
-            self.root,
+        self._queryNumericProperty(
+            self.setTransOutSteps,
             self.transOutSteps,
-            label="Steps:",
+            label='Steps:',
+            from_=1,
             to=self.numPixelsX * self.numPixelsY,
         )
-        if dialog.value is not None:
-            self.setTransOutSteps(dialog.value)
 
     def setTransInSteps(self, steps, passToDisplayElement=True):
-        self.transInSteps = steps
-
-        if passToDisplayElement:
-            self.callDisplayElementFunc("setTransInSteps", steps)
-
-        if self.transInMenu is not None:
-            self.transInMenu.entryconfigure(2, label="Steps: %d" % self.transInSteps)
-
-        for transIn in transIns:
-            transIn.steps = steps
+        if type(steps) is not int:
+            raise ValueError("transition steps must be an integer")
+        self._setTransitionParameter("In", "Steps", steps, passToDisplayElement)
 
     def setTransOutSteps(self, steps, passToDisplayElement=True):
-        self.transOutSteps = steps
+        if type(steps) is not int:
+            raise ValueError("transition steps must be an integer")
+        self._setTransitionParameter("Out", "Steps", steps, passToDisplayElement)
 
-        if passToDisplayElement:
-            self.callDisplayElementFunc("setTransOutSteps", steps)
-
-        if self.transOutMenu is not None:
-            self.transOutMenu.entryconfigure(2, label="Steps: %d" % self.transOutSteps)
-
-        for transOut in transOuts:
-            transOut.steps = steps
+    def _setTransitionUseOther(self, direction, variable, offset, neighborSetter, preset):
+        self.callDisplayElementFunc("setTrans" + direction + "UseOther", variable.get())
+        if variable.get():
+            originalIndex = self.displayIndex
+            neighborIndex = (originalIndex + offset) % len(self.displayElements)
+            if neighborIndex != originalIndex:
+                self.displayIndex = neighborIndex
+                try:
+                    self.callDisplayElementFunc(neighborSetter, preset)
+                finally:
+                    self.displayIndex = originalIndex
+                self._refreshPlaylist()
 
     def setTransInUseOther(self):
-        self.callDisplayElementFunc("setTransInUseOther", self.transInUseOther.get())
-        if self.transInUseOther.get():
-            # unset next elements transIn to None
-            prevIndex = (self.displayIndex - 1) % len(self.displayElements)
-            if prevIndex != self.displayIndex:
-                (prevIndex, self.displayIndex) = (self.displayIndex, prevIndex)
-                self.callDisplayElementFunc("setTransOut", transOuts[0])
-                (prevIndex, self.displayIndex) = (self.displayIndex, prevIndex)
-                self.updateListBox()
-                if not self.animate:
-                    self.paint()
+        self._setTransitionUseOther("In", self.transInUseOther, -1, "setTransOut", transOuts[0])
 
     def setTransOutUseOther(self):
-        self.callDisplayElementFunc("setTransOutUseOther", self.transOutUseOther.get())
-        if self.transOutUseOther.get():
-            # unset next elements transout to None
-            nextIndex = (self.displayIndex + 1) % len(self.displayElements)
-            if nextIndex != self.displayIndex:
-                (nextIndex, self.displayIndex) = (self.displayIndex, nextIndex)
-                self.callDisplayElementFunc("setTransIn", transIns[0])
-                (nextIndex, self.displayIndex) = (self.displayIndex, nextIndex)
-                self.updateListBox()
-                if not self.animate:
-                    self.paint()
+        self._setTransitionUseOther("Out", self.transOutUseOther, 1, "setTransIn", transIns[0])
+
+    def _buildTransitionSubmenu(self, menu, label, duration, steps,
+                                queryDuration, querySteps, otherLabel,
+                                useOther, setUseOther, transitions, index, select):
+        submenu = Menu(menu)
+        self.transitionMenu.add_cascade(label=label, menu=submenu)
+        submenu.add_command(label="Speed: %d ms" % duration, command=queryDuration)
+        submenu.add_command(label="Steps: %d" % steps, command=querySteps)
+        submenu.add_checkbutton(label=otherLabel, variable=useOther,
+                                command=setUseOther, onvalue=True, offvalue=False)
+        submenu.add_separator()
+        for count, transition in enumerate(transitions):
+            submenu.add_radiobutton(label=transition.name, variable=index,
+                                    value=count, command=select)
+        return submenu
 
     def getTransitionsMenu(self, menu):
         if self.transitionMenu is None:
             self.transitionMenu = Menu(menu)
-            self.transInMenu = Menu(menu)
-            self.transitionMenu.add_cascade(label="In", menu=self.transInMenu)
-
-            self.transInMenu.add_command(
-                label="Speed: %d ms" % self.transInDuration,
-                command=self.queryTransInDuration,
+            self.transInMenu = self._buildTransitionSubmenu(
+                menu, "In", self.transInDuration, self.transInSteps,
+                self.queryTransInDuration, self.queryTransInSteps, "With Previous",
+                self.transInUseOther, self.setTransInUseOther, transIns,
+                self.transInIndex, lambda: self.setTransIn(self.getTransIn()),
             )
-            self.transInMenu.add_command(
-                label="Steps: %d" % self.transInSteps,
-                command=self.queryTransInSteps,
+            self.transOutMenu = self._buildTransitionSubmenu(
+                menu, "Out", self.transOutDuration, self.transOutSteps,
+                self.queryTransOutDuration, self.queryTransOutSteps, "With Next",
+                self.transOutUseOther, self.setTransOutUseOther, transOuts,
+                self.transOutIndex, lambda: self.setTransOut(self.getTransOut()),
             )
-            self.transInMenu.add_checkbutton(
-                label="With Previous",
-                variable=self.transInUseOther,
-                command=self.setTransInUseOther,
-                onvalue=True,
-                offvalue=False,
-            )
-            self.transInMenu.add_separator()
-
-            transInCount = 0
-            while transInCount < len(transIns):
-                self.transInMenu.add_radiobutton(
-                    label=transIns[transInCount].name,
-                    variable=self.transInIndex,
-                    value=transInCount,
-                    command=lambda: self.setTransIn(self.getTransIn()),
-                )
-                transInCount += 1
-
-            self.transOutMenu = Menu(menu)
-            self.transitionMenu.add_cascade(label="Out", menu=self.transOutMenu)
-
-            self.transOutMenu.add_command(
-                label="Speed: %d ms" % self.transOutDuration,
-                command=self.queryTransOutDuration,
-            )
-            self.transOutMenu.add_command(
-                label="Steps: %d" % self.transOutSteps,
-                command=self.queryTransOutSteps,
-            )
-            self.transOutMenu.add_checkbutton(
-                label="With Next",
-                variable=self.transOutUseOther,
-                command=self.setTransOutUseOther,
-                onvalue=True,
-                offvalue=False,
-            )
-            self.transOutMenu.add_separator()
-
-            transOutCount = 0
-            while transOutCount < len(transOuts):
-                self.transOutMenu.add_radiobutton(
-                    label=transOuts[transOutCount].name,
-                    variable=self.transOutIndex,
-                    value=transOutCount,
-                    command=lambda: self.setTransOut(self.getTransOut()),
-                )
-                transOutCount += 1
-
         return self.transitionMenu
 
     def getPrevImage(self):
@@ -3191,44 +2745,9 @@ class Display:
     def getImageMenu(self, menu):
         if self.imageMenu is None:
             self.imageMenu = Menu(menu)
-            replaceMenu = Menu(self.imageMenu)
-            self.imageMenu.add_cascade(label="Replace Image", menu=replaceMenu)
-
-            try:
-                if Image.LANCZOS is not None:
-                    replaceMenu.add_command(
-                        label="Lanczos Scaling",
-                        command=lambda: self.replaceImage(sampling=Image.LANCZOS),
-                    )
-            except:
-                pass
-
-            try:
-                if Image.BICUBIC is not None:
-                    replaceMenu.add_command(
-                        label="Bicubic Scaling",
-                        command=lambda: self.replaceImage(sampling=Image.BICUBIC),
-                    )
-            except:
-                pass
-
-            try:
-                if Image.BILINEAR is not None:
-                    replaceMenu.add_command(
-                        label="Bilinear Scaling",
-                        command=lambda: self.replaceImage(sampling=Image.BILINEAR),
-                    )
-            except:
-                pass
-
-            try:
-                if Image.NEAREST is not None:
-                    replaceMenu.add_command(
-                        label="Nearest Scaling",
-                        command=lambda: self.replaceImage(sampling=Image.NEAREST),
-                    )
-            except:
-                pass
+            self._addScalingSubmenu(
+                self.imageMenu, "Replace Image", lambda **kwargs: self.replaceImage(**kwargs)
+            )
 
             self.imageMenu.add_command(label="Export Image", command=self.exportImage)
             self.imageMenu.add_separator()
@@ -3389,89 +2908,65 @@ class Display:
 
         return self.imageMenu
 
-    def queryRepeatCnt(self):
+    def _queryNumericProperty(self, setter, value, **options):
         dialog = NumberDialog(
-            self.root,
+            self.root, value, **options
+        )
+        if dialog.value is not None:
+            setter(dialog.value)
+
+    def queryRepeatCnt(self):
+        self._queryNumericProperty(
+            self.setRepeatCnt,
             self.repeatCnt.get(),
             title="Set Number of Video Repeats",
             label="#:",
             from_=1,
             to=10,
         )
-        if dialog.value is not None:
-            self.setRepeatCnt(dialog.value)
 
     def queryStartIndex(self):
-        dialog = NumberDialog(
-            self.root,
+        self._queryNumericProperty(
+            self.setStartIndex,
             self.startIndex.get(),
             title="Set Video Start Index",
             label="Index:",
             from_=0,
             to=self.stopIndex.get(),
         )
-        if dialog.value is not None:
-            self.setStartIndex(dialog.value)
 
     def queryStopIndex(self):
-        dialog = NumberDialog(
-            self.root,
+        self._queryNumericProperty(
+            self.setStopIndex,
             self.stopIndex.get(),
             title="Set Video Stop Index",
             label="Index:",
             from_=self.startIndex.get(),
             to=self.maxIndex.get(),
         )
-        if dialog.value is not None:
-            self.setStopIndex(dialog.value)
+
+    def _queryCrop(self, setter, current, opposite, dimension, title, label):
+        maximum = max(0, dimension.get() - 1 - max(0, opposite.get()))
+        self._queryNumericProperty(
+            setter, min(max(0, current.get()), maximum),
+            title=title, label=label, from_=0, to=maximum,
+        )
 
     def queryCropTop(self):
-        dialog = NumberDialog(
-            self.root,
-            self.cropTop.get(),
-            title="Crop Top Pixels",
-            label="Pixel:",
-            from_=0,
-            to=self.cropHeight.get(),
-        )
-        if dialog.value is not None:
-            self.setCropTop(dialog.value)
+        self._queryCrop(self.setCropTop, self.cropTop, self.cropBottom,
+                        self.cropHeight, "Crop Top Pixels", "Pixel:")
 
     def queryCropBottom(self):
-        dialog = NumberDialog(
-            self.root,
-            self.cropBottom.get(),
-            title="Crop Bottom Pixels",
-            label="Pixels:",
-            from_=0,
-            to=self.cropHeight.get(),
-        )
-        if dialog.value is not None:
-            self.setCropBottom(dialog.value)
+        self._queryCrop(self.setCropBottom, self.cropBottom, self.cropTop,
+                        self.cropHeight, "Crop Bottom Pixels", "Pixels:")
 
     def queryCropLeft(self):
-        dialog = NumberDialog(
-            self.root,
-            self.cropLeft.get(),
-            title="Crop Left Pixels",
-            label="Pixels:",
-            from_=0,
-            to=self.cropWidth.get(),
-        )
-        if dialog.value is not None:
-            self.setCropLeft(dialog.value)
+        self._queryCrop(self.setCropLeft, self.cropLeft, self.cropRight,
+                        self.cropWidth, "Crop Left Pixels", "Pixels:")
 
     def queryCropRight(self):
-        dialog = NumberDialog(
-            self.root,
-            self.cropRight.get(),
-            title="Crop Right Pixels",
-            label="Pixel:",
-            from_=0,
-            to=self.cropWidth.get(),
-        )
-        if dialog.value is not None:
-            self.setCropRight(dialog.value)
+        self._queryCrop(self.setCropRight, self.cropRight, self.cropLeft,
+                        self.cropWidth, "Crop Right Pixels", "Pixel:")
 
     def convertVideoToImages(self):
         de = self.displayElements[self.displayIndex]
