@@ -18,7 +18,7 @@ from regexp import RegexEqual
 from seasons import Seasons
 from syncer import Syncer
 
-__version__ = "1.0.1"
+__version__ = "1.0.4"
 
 try:
     import gpiozero  # pylint: disable=unused-import,import-error

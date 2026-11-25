@@ -93,3 +93,62 @@ class SeasonalPollTests(unittest.TestCase):
             self.c.poll()
         self.assertEqual([c.args for c in self.c._weather_refresh.poll.call_args_list],
                          [(101, 100), (102, None), (103, None)])
+
+    @patch('display.fallback_sun_times')
+    def test_daily_fallback_and_openweather_recovery(self, fallback):
+        self.c.seasons = None
+        self.c.autoSunSetRise = False
+        self.c.lastSunSetRiseGet = None
+        self.c._weather_refresh = Mock()
+        self.c._weather_refresh.poll.return_value = None
+        fallback.return_value = (self.now.replace(hour=7), self.now.replace(hour=17))
+        self.c.poll()
+        self.assertEqual((self.c.sunriseHour, self.c.sunsetHour), (7, 17))
+        self.assertIsNone(self.c.lastSunSetRiseGet)
+        self.c.poll()
+        fallback.assert_called_once()
+        self.c._weather_refresh.poll.return_value = (self.now.replace(hour=8), self.now.replace(hour=16))
+        self.c.poll()
+        self.assertEqual((self.c.sunriseHour, self.c.sunsetHour), (8, 16))
+        self.assertIsNotNone(self.c.lastSunSetRiseGet)
+        self.now += timedelta(days=1)
+        self.c._weather_refresh.poll.return_value = None
+        self.c.poll()
+        self.assertEqual(fallback.call_count, 2)
+        self.assertIsNone(self.c.lastSunSetRiseGet)
+        self.assertEqual((self.c.sunriseHour, self.c.sunsetHour), (7, 17))
+
+    @patch('display.fallback_sun_times')
+    def test_solar_console_output(self, fallback):
+        self.c.seasons = None
+        self.c.autoSunSetRise = True
+        self.c.lastSunSetRiseGet = None
+        self.c._weather_refresh = Mock()
+        self.c._weather_refresh.poll.return_value = None
+        fallback.return_value = (self.now.replace(hour=7), self.now.replace(hour=17))
+        with patch('builtins.print') as output:
+            self.c.poll()
+            self.c.poll()
+            output.assert_any_call('Sunrise/Sunset: Astral; Sunrise=07:00 Sunset=17:00', flush=True)
+            output.assert_any_call('Auto animation: OFF; next automatic start: 17:00', flush=True)
+            self.assertEqual(output.call_count, 2)
+            self.c._weather_refresh.poll.return_value = (self.now.replace(hour=8), self.now.replace(hour=16))
+            self.c.poll()
+            output.assert_any_call('Sunrise/Sunset: OpenWeather; Sunrise=08:00 Sunset=16:00', flush=True)
+
+    @patch('display.fallback_sun_times', return_value=None)
+    def test_failed_astral_retains_solar_values(self, fallback):
+        self.c.sunriseHour, self.c.sunriseMinute = 6, 55
+        self.c.sunsetHour, self.c.sunsetMinute = 16, 38
+        self.c._sun_source = 'OpenWeather'
+        self.c._astral_key = None
+        with patch('builtins.print') as output:
+            self.c._refreshLocalSunTimes(self.now)
+            self.c._refreshLocalSunTimes(self.now)
+        fallback.assert_called_once_with(self.now)
+        output.assert_called_once_with(
+            'Sunrise/Sunset: OpenWeather (retained); Sunrise=06:55 Sunset=16:38',
+            flush=True)
+        self.assertEqual((self.c.sunriseHour, self.c.sunriseMinute,
+                          self.c.sunsetHour, self.c.sunsetMinute), (6, 55, 16, 38))
+        self.assertEqual(self.c._sun_source, 'OpenWeather')

@@ -47,7 +47,7 @@ from tkinter.filedialog import (
 )
 
 from time_utils import local_now
-from weather import WeatherRefresh
+from weather import WeatherRefresh, fallback_sun_times
 from seasonal_scheduler import maintain_season, update_animation
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps, ImageTk
 
@@ -353,11 +353,13 @@ class Display:
         self.fullscreen = fullscreen
         self.autoSunSetRise = autoSunSetRise
         self.lastSunSetRiseGet = None
-        self.sunriseHour = 0
+        self.sunriseHour = 6
         self.sunriseMinute = 0
-        self.sunsetHour = 23
-        self.sunsetMinute = 59
+        self.sunsetHour = 18
+        self.sunsetMinute = 0
+        self._sun_source = "emergency defaults"
         self.debugSunSetRise = local_now() - timedelta(minutes=1)
+        self._refreshLocalSunTimes(local_now())
 
         self.seasons = seasons
         self.syncer = syncer
@@ -1007,17 +1009,52 @@ class Display:
         if not hasattr(self, "_weather_refresh"):
             self._weather_refresh = WeatherRefresh()
         offset = local_time.utcoffset()
+        day = local_time.date()
+        if getattr(self, "_weather_day", day) != day:
+            self.lastSunSetRiseGet = None
+        self._weather_day = day
         if getattr(self, '_weather_local_offset', offset) != offset:
             self.lastSunSetRiseGet = None
         self._weather_local_offset = offset
+        if self.lastSunSetRiseGet is None:
+            self._refreshLocalSunTimes(local_time)
         sun_times = self._weather_refresh.poll(now, self.lastSunSetRiseGet)
         if sun_times is not None:
             sunrise, sunset = sun_times
             self.sunriseHour, self.sunriseMinute = sunrise.hour, sunrise.minute
             self.sunsetHour, self.sunsetMinute = sunset.hour, sunset.minute
             self.lastSunSetRiseGet = now
+            self._reportSunTimes("OpenWeather")
 
         update_animation(self, local_time, PUSHOVER_APP_TOKEN)
+        if self.autoSunSetRise:
+            state = (self.animate, self.sunriseHour, self.sunriseMinute, self.sunsetHour, self.sunsetMinute)
+            if getattr(self, "_reported_auto_state", None) != state:
+                self._reported_auto_state = state
+                print(f"Auto animation: {'ON' if self.animate else 'OFF'}; "
+                      f"next automatic {'stop' if self.animate else 'start'}: "
+                      f"{(self.sunriseHour if self.animate else self.sunsetHour):02d}:"
+                      f"{(self.sunriseMinute if self.animate else self.sunsetMinute):02d}", flush=True)
+
+    def _refreshLocalSunTimes(self, local_time):
+        key = (local_time.date(), local_time.utcoffset())
+        if getattr(self, '_astral_key', None) == key:
+            return
+        self._astral_key = key
+        result = fallback_sun_times(local_time)
+        if result is not None:
+            sunrise, sunset = result
+            self.sunriseHour, self.sunriseMinute = sunrise.hour, sunrise.minute
+            self.sunsetHour, self.sunsetMinute = sunset.hour, sunset.minute
+            self._reportSunTimes("Astral")
+        else:
+            self._reportSunTimes(getattr(self, "_sun_source", "retained values"), retained=True)
+
+    def _reportSunTimes(self, source, retained=False):
+        self._sun_source = source
+        print(f"Sunrise/Sunset: {source}{' (retained)' if retained else ''}; "
+              f"Sunrise={self.sunriseHour:02d}:{self.sunriseMinute:02d} "
+              f"Sunset={self.sunsetHour:02d}:{self.sunsetMinute:02d}", flush=True)
 
     @updateUndoMenu
     def clearUndos(self):

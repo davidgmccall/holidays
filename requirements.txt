@@ -1,14 +1,8 @@
-# Holiday Display 1.0.1 - runtime dependencies
 Pillow
 opencv-python
 python-dateutil
 pydantic>=2,<3
 requests
 PySide6
-
-# Optional GPIO hardware support (uncomment on GPIO-equipped systems)
-# gpiozero
-
-# Project-specific pushover.py must be available on PYTHONPATH.
-# It is not included in the source archive or installed by this file.
-# tkinter is supplied by Python/the operating system, not pip.
+astral>=3.2,<4
+# Optional GPIO: gpiozero
