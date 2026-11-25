@@ -79,6 +79,36 @@ python holiday_display.py christmas.hol fullscreen animate noauto --no-pushover
 
 Fullscreen mode requires a portrait-oriented screen. Configure the screen orientation through your operating system first.
 
+## Demo playlists
+
+The `config/` directory contains two self-contained demonstration playlists for exploring the available display elements and transitions, and for performing visual regression checks after animation changes. Images and video are embedded in the `.hol` files; no separate media downloads are required.
+
+| Demo file | Elements | Description |
+| --- | ---: | --- |
+| [`all_transitions_demo.hol`](config/all_transitions_demo.hol) | 25 | All 20 incoming and 20 outgoing transition options (including no transition), plus all five display element types. |
+| [`all_transitions_with_next_demo.hol`](config/all_transitions_with_next_demo.hol) | 51 | All original demonstrations plus 13 With Next transition pairs. |
+
+Both playlists include images, scrolling text, animated letter-drop text, a Christmas countdown, an embedded video and a display test pattern.
+
+### Run the demos
+
+From the repository root, with the Python environment activated:
+
+```bash
+python holiday_display.py config/all_transitions_demo.hol animate noauto --no-pushover
+python holiday_display.py config/all_transitions_with_next_demo.hol animate noauto --no-pushover
+```
+
+Run either command individually. Add `fullscreen` for playback on a dedicated portrait display. Use `noanimate` instead of `animate` to inspect the playlist manually in the editor.
+
+### With Next transitions
+
+The expanded demo uses contrasting blue source and orange destination images to demonstrate Fade, Zoom, all eight scroll directions, Random, Spiral In and Spiral Out. Each source uses an outgoing transition with **With Next** enabled (`useOther=True`), and its destination has no incoming transition. This demonstrates transitioning directly into the next image rather than a blank background.
+
+Seasonal particle effects (snow, autumn leaves, hearts, shamrocks, flower petals and Christmas ornaments) are demonstrated in standard mode because their current rendering implementations do not use the next image.
+
+These playlists are intended for manual visual testing of transition direction, image continuity, animation timing and display element playback. They complement, rather than replace, the automated unit tests.
+
 ## Command-line options
 
 The application accepts the following options (many also support abbreviated forms):
@@ -221,6 +251,7 @@ seasonal_scheduler.py   Scheduled maintenance and animation policy
 weather.py              Asynchronous weather requests
 playlist_json.py        Atomic playlist persistence
 undo_history.py         Undo and redo management
+config/                 Demo playlists and seasonal configuration
 tests/                  Automated regression tests
 requirements.txt        Runtime dependencies
 requirements-dev.txt    Development dependencies
