@@ -4,6 +4,7 @@
 ![Python](https://img.shields.io/badge/Python-3.13-blue)
 ![Tests](https://img.shields.io/badge/tests-836%20passing-brightgreen)
 ![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 Holiday Display is a Python desktop application for creating, editing and playing animated holiday and seasonal displays. Build reusable playlists of images, videos, animated text and holiday countdowns, then play them in a window or on a dedicated portrait-oriented display.
 
@@ -274,4 +275,8 @@ Before publishing or deploying, remove hardcoded API credentials from source fil
 
 ## License
 
-No license file is included in the current source archive. A repository license should be selected by the project owner before redistribution; public repository visibility alone does not grant permission to reuse the code.
+Copyright (c) 2026 David McCall.
+
+This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
+
+Third-party dependencies and media remain subject to their respective licenses.
