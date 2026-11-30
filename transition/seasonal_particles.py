@@ -21,11 +21,13 @@ class SeasonalParticles(FallingParticles):
         self._landedCache = {}
 
     def _makeParticle(self):
-        size = max(5, round(min(Vars.GRID_X_STEP_WIDTH, Vars.GRID_Y_STEP_HEIGHT) * random.uniform(1.15, 1.95)))
+        # Visual animation only; not security-sensitive
+        size = max(5, round(min(Vars.GRID_X_STEP_WIDTH, Vars.GRID_Y_STEP_HEIGHT) * random.uniform(1.15, 1.95)))  # nosec B311
         sprite = Image.new('RGBA', (300, 300))
         self._paint(ImageDraw.Draw(sprite))
         return sprite.resize((size, size), Image.Resampling.LANCZOS).rotate(
-            random.uniform(-35, 35), Image.Resampling.BICUBIC, expand=True)
+            # Visual animation only; not security-sensitive
+            random.uniform(-35, 35), Image.Resampling.BICUBIC, expand=True)  # nosec B311
 
     def _landingSprite(self, sprite):
         return sprite if sprite is not None else self._makeParticle()
@@ -62,7 +64,8 @@ class Hearts(SeasonalParticles):
     label = 'Hearts'
 
     def _paint(self, draw):
-        color = random.choice(('#ed2450', '#ff709e', '#bd153e', '#f94c72'))
+        # Visual animation only; not security-sensitive
+        color = random.choice(('#ed2450', '#ff709e', '#bd153e', '#f94c72'))  # nosec B311
         points = []
         for i in range(181):
             t = i * math.tau / 180
@@ -77,7 +80,8 @@ class Shamrocks(SeasonalParticles):
     label = 'Shamrocks'
 
     def _paint(self, draw):
-        color = random.choice(('#168b38', '#36b64b', '#68c83e', '#087b42'))
+        # Visual animation only; not security-sensitive
+        color = random.choice(('#168b38', '#36b64b', '#68c83e', '#087b42'))  # nosec B311
         draw.line([(150,155),(142,215),(116,265)], fill='#176b30', width=15)
         leaf = []
         for i in range(121):
@@ -98,7 +102,8 @@ class Petals(SeasonalParticles):
     spin = 16
 
     def _paint(self, draw):
-        color = random.choice(('#ffb6cf', '#f57cae', '#fff1ed', '#d997e8', '#ffcfde'))
+        # Visual animation only; not security-sensitive
+        color = random.choice(('#ffb6cf', '#f57cae', '#fff1ed', '#d997e8', '#ffcfde'))  # nosec B311
         points = []
         for i in range(121):
             t = i * math.tau / 120
@@ -113,7 +118,8 @@ class Ornaments(SeasonalParticles):
     spin = 4
 
     def _paint(self, draw):
-        color = random.choice(('#ce2338', '#167a45', '#e5ae28', '#3164c5', '#a344ac'))
+        # Visual animation only; not security-sensitive
+        color = random.choice(('#ce2338', '#167a45', '#e5ae28', '#3164c5', '#a344ac'))  # nosec B311
         draw.ellipse((132,12,168,49), outline='#d4af57', width=8)
         draw.rounded_rectangle((119,42,181,78), radius=5, fill='#d4af57')
         draw.ellipse((40,65,260,285), fill=color, outline='#a57b36', width=5)

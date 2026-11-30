@@ -18,16 +18,20 @@ class Snow(FallingParticles):
     def _makeFlake():
         """Create a transparent, randomly shaped six-arm snow crystal."""
         cell = min(Vars.GRID_X_STEP_WIDTH, Vars.GRID_Y_STEP_HEIGHT)
-        size = max(3, round(cell * random.uniform(1.15, 1.95)))
+        # Visual animation only; not security-sensitive
+        size = max(3, round(cell * random.uniform(1.15, 1.95)))  # nosec B311
         scale = 3
         side = size * scale
         sprite = Image.new("RGBA", (side, side))
         draw = ImageDraw.Draw(sprite)
         center = (side - 1) / 2
         radius = center * 0.88
-        angle = random.uniform(0, math.pi / 3)
-        branches = random.choice((1, 2, 3))
-        thickness = max(1, round(side * random.uniform(0.035, 0.065)))
+        # Visual animation only; not security-sensitive
+        angle = random.uniform(0, math.pi / 3)  # nosec B311
+        # Visual animation only; not security-sensitive
+        branches = random.choice((1, 2, 3))  # nosec B311
+        # Visual animation only; not security-sensitive
+        thickness = max(1, round(side * random.uniform(0.035, 0.065)))  # nosec B311
         def point(a, r, origin=(center, center)):
             return (origin[0] + math.cos(a) * r, origin[1] + math.sin(a) * r)
         branch_radii = [radius * (0.45 + 0.4 * branch / max(1, branches - 1))

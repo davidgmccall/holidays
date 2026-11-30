@@ -6,11 +6,6 @@ import unittest
 from unittest.mock import Mock, patch
 
 os.environ.setdefault('PUSHOVER_APP_TOKEN', '')
-if 'pushover' not in sys.modules:
-    try:
-        import pushover
-    except ImportError:
-        sys.modules['pushover'] = types.ModuleType('pushover')
 
 from display import Display
 from element import UntilDisplayElement

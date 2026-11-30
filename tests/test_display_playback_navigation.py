@@ -8,11 +8,6 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 # Optional Raspberry Pi notification dependency is not needed by these tests.
-if 'pushover' not in sys.modules:
-    try:
-        import pushover  # noqa: F401
-    except ImportError:
-        sys.modules['pushover'] = types.ModuleType('pushover')
 os.environ.setdefault('PUSHOVER_APP_TOKEN', '')
 from display import Display
 

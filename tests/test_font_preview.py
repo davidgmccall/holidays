@@ -4,10 +4,6 @@ import types
 import unittest
 from unittest.mock import Mock, patch
 from PIL import ImageFont
-try:
-    import pushover
-except ImportError:
-    sys.modules['pushover'] = types.ModuleType('pushover')
 os.environ.setdefault('PUSHOVER_APP_TOKEN', '')
 from dialog.font import render_preview, font_name
 from element import TextDisplayElement, UntilDisplayElement

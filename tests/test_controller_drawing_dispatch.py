@@ -6,11 +6,6 @@ import unittest
 from unittest.mock import Mock
 from PIL import Image
 
-if 'pushover' not in sys.modules:
-    try:
-        import pushover
-    except ImportError:
-        sys.modules['pushover'] = types.ModuleType('pushover')
 os.environ.setdefault('PUSHOVER_APP_TOKEN', '')
 from display import Display
 from global_vars.gvars import Vars

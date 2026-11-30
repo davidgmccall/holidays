@@ -1,10 +1,18 @@
 # Holiday Display
 
-![Version](https://img.shields.io/badge/version-1.0.1-blue)
-![Python](https://img.shields.io/badge/Python-3.13-blue)
-![Tests](https://img.shields.io/badge/tests-836%20passing-brightgreen)
-![Coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+<!-- phase-15b.2-verification:start -->
+![Application version](https://img.shields.io/badge/application%20version-1.0.5-blue)
+![Recorded Python tests](https://img.shields.io/badge/recorded%20Python%20tests-855%20passing-brightgreen)
+![Recorded Python coverage](https://img.shields.io/badge/recorded%20Python%20coverage-100%25-brightgreen)
+
+Latest recorded local verification (2026-11-30, Python 3.14.4): **855 Python tests passed**, 5,621 executable statements and 1,712 branches, all covered (100%). These are recorded results, not live CI status. See the [changelog](documentation/CHANGELOG.md).
+<!-- phase-15b.2-verification:end -->
+
+<!-- phase-15b.3-release:start -->
+**Release candidate:** `1.0.5` (not yet published). See [release preparation](documentation/RELEASE-15b.3.md).
+<!-- phase-15b.3-release:end -->
 
 Holiday Display is a Python desktop application for creating, editing and playing animated holiday and seasonal displays. Build reusable playlists of images, videos, animated text and holiday countdowns, then play them in a window or on a dedicated portrait-oriented display.
 
@@ -27,7 +35,7 @@ Designed for Linux desktops and Raspberry Pi installations, the application supp
 
 ### Prerequisites
 
-- Python 3.13 (the development baseline; other versions have not been verified here).
+- Python 3.13 or 3.14 (regression-tested development versions).
 - Linux with a graphical desktop session and Tkinter support.
 - pip and a virtual environment.
 
@@ -197,7 +205,7 @@ The `left` and `right` roles support paired displays. Configure the pins for you
 
 ### Pushover
 
-The custom `pushover.py` module is not bundled and is not required. If it cannot be imported, notifications are automatically disabled. Use `--no-pushover` to disable notifications explicitly even when the module is installed.
+The custom `pushover.py` module is not bundled and is not required. Use the shared Pushover v1.0.0 module on the Python search path and set `PUSHOVER_APP_TOKEN` privately in the environment before launch. Without a token, notifications are skipped; missing modules and notification failures do not interrupt display maintenance. The enable flag represents user preference, not backend availability. Use `--no-pushover` to disable notifications explicitly even when the module is installed.
 
 ## Testing and coverage
 
@@ -223,18 +231,6 @@ python -m coverage html
 ```
 
 Open `htmlcov/index.html` to view the detailed report. The repository's `.coveragerc` excludes tests and external packages from production coverage.
-
-### Latest recorded results (v1.0.1)
-
-| Metric | Result |
-| --- | ---: |
-| Tests passed | 836 |
-| Executable statements | 5,541 |
-| Branches | 1,684 |
-| Statement coverage | 100% |
-| Branch coverage | 100% |
-
-These are recorded local test results, not live CI badges. Coverage does not guarantee correctness on physical hardware.
 
 ## Project structure
 
@@ -263,7 +259,7 @@ The included `holiday_edit.bash`, `holiday_fullscreen.bash` and `holiday_test.ba
 
 ## Versioning
 
-The current version is **1.0.1**. The application prints its version at startup, and the version constant is maintained in `holiday_display.py`. Releases follow semantic versioning: patch releases for fixes, minor releases for compatible features, and major releases for incompatible changes.
+The current application version is **1.0.5**; Git release tags are maintained separately. The application prints its version at startup, and the version constant is maintained in `holiday_display.py`. Releases follow semantic versioning: patch releases for fixes, minor releases for compatible features, and major releases for incompatible changes.
 
 ## Contributing
 

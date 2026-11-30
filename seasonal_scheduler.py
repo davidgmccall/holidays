@@ -4,12 +4,10 @@ import re
 import socket
 import sys
 from time_utils import utc_from_timestamp
-from subprocess import call
+# Required for scheduled maintenance
+from subprocess import call  # nosec B404
 
-try:
-    import pushover
-except ImportError:
-    pushover = None
+from push_notifications import push_message
 from global_vars import Vars
 from print_exception import print_exception
 
@@ -27,15 +25,15 @@ def maintain_season(controller, now, token, showerror):
                 u.release.find("rpi") >= 0
                 and u.version.find("Debian") >= 0
                 and u.machine.find("arch") >= 0
-                and token
             ):
-                if Vars.PUSHOVER_ENABLED and pushover is not None:
-                    pushover.pushMessage(
+                if token and Vars.PUSHOVER_ENABLED:
+                    push_message(
                         f"{socket.gethostname()} Rebooting since up for {Vars.REBOOT_DAYS} days",
                         app_token=token,
                     )
                 try:
-                    call(["sudo", "reboot"])
+                    # Fixed absolute reboot command; no shell
+                    call(["/usr/bin/sudo", "/usr/sbin/reboot"])  # nosec B603
                 except Exception:
                     print_exception()
                     sys.exit(255)
@@ -50,8 +48,8 @@ def maintain_season(controller, now, token, showerror):
             if seasonsFileName != controller.lastFileOpened or diff.total_seconds() < 0:
                 holidays = holiday_summary(controller.seasons, now)
 
-                if token and Vars.PUSHOVER_ENABLED and pushover is not None:
-                    pushover.pushMessage(
+                if token and Vars.PUSHOVER_ENABLED:
+                    push_message(
                         (
                             f"{socket.gethostname()} Loading Seasons File at noon\n"
                             f"{holidays}"
@@ -64,22 +62,24 @@ def maintain_season(controller, now, token, showerror):
                 # first see if the script has changed
                 diff = Vars.START_TIMESTAMP - utc_from_timestamp(os.path.getmtime(sys.argv[0]))
                 if diff.total_seconds() < 0:
-                    if token and Vars.PUSHOVER_ENABLED and pushover is not None:
-                        pushover.pushMessage(
+                    if token and Vars.PUSHOVER_ENABLED:
+                        push_message(
                             f"{socket.gethostname()} Restarting since script has changed",
                             app_token=token,
                         )
-                    os.execv(sys.executable, [sys.executable] + sys.argv)
+                    # Intentional restart of current Python process
+                    os.execv(sys.executable, [sys.executable] + sys.argv)  # nosec B606
 
                 # second see if the seasons.json is new
                 diff = Vars.START_TIMESTAMP - utc_from_timestamp(os.path.getmtime(controller.seasons.full_season_path))
                 if diff.total_seconds() < 0:
-                    if token and Vars.PUSHOVER_ENABLED and pushover is not None:
-                        pushover.pushMessage(
+                    if token and Vars.PUSHOVER_ENABLED:
+                        push_message(
                             f"{socket.gethostname()} Restarting since season.json has changed",
                             app_token=token,
                         )
-                    os.execv(sys.executable, [sys.executable] + sys.argv)
+                    # Intentional restart of current Python process
+                    os.execv(sys.executable, [sys.executable] + sys.argv)  # nosec B606
             except Exception as exc:
                 try:
                     print_exception()
@@ -89,7 +89,8 @@ def maintain_season(controller, now, token, showerror):
                     )
                 except Exception:
                     try:
-                        call(["sudo", "reboot"])
+                        # Fixed absolute reboot command; no shell
+                        call(["/usr/bin/sudo", "/usr/sbin/reboot"])  # nosec B603
                     except Exception:
                         print_exception()
                         sys.exit(255)
@@ -112,9 +113,9 @@ def update_animation(controller, now, token):
     )
     if animate == controller.animate:
         return
-    if token and Vars.PUSHOVER_ENABLED and pushover is not None:
+    if token and Vars.PUSHOVER_ENABLED:
         holidays = holiday_summary(controller.seasons, now)
-        pushover.pushMessage(
+        push_message(
             f"{socket.gethostname()} Animate={animate}\n{holidays}",
             app_token=token,
         )

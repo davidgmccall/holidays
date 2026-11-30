@@ -77,6 +77,11 @@ class ColorCoverageTests(unittest.TestCase):
 
 
 class SyncerCoverageTests(unittest.TestCase):
+    def test_default_simulation_paths(self):
+        root = Path.home() / ".holiday-display-sync"
+        self.assertEqual(Path(Vars.SIMULATE_LEFT), root / "left")
+        self.assertEqual(Path(Vars.SIMULATE_RIGHT), root / "right")
+
     def test_roles_and_filename_fallback_and_override(self):
         with tempfile.TemporaryDirectory() as temp:
             source = os.path.join(temp, "holiday.hol")

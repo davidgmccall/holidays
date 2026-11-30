@@ -8,10 +8,6 @@ from unittest.mock import Mock
 
 from PIL import Image
 
-try:
-    import pushover
-except ImportError:
-    sys.modules['pushover'] = types.ModuleType('pushover')
 os.environ.setdefault('PUSHOVER_APP_TOKEN', '')
 
 from display import Display

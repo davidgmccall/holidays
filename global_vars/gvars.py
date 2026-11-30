@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from time_utils import utc_now
 
 
@@ -41,8 +43,9 @@ class Vars:
     OUTPIN = 6  # for left, swap for right
     OUTSYNC = None
     SIMULATE = False
-    SIMULATE_LEFT = "/tmp/left"
-    SIMULATE_RIGHT = "/tmp/right"
+    # Both simulated displays rendezvous under the same trusted user home.
+    SIMULATE_LEFT = str(Path.home() / ".holiday-display-sync" / "left")
+    SIMULATE_RIGHT = str(Path.home() / ".holiday-display-sync" / "right")
     SIMULATE_WAIT = 0.001
 
     TOOL_SELECTION = 0

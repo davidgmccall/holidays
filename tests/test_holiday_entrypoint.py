@@ -9,12 +9,6 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault('PUSHOVER_APP_TOKEN', '')
 try:
-    import pushover
-except ImportError:
-    pushover = types.ModuleType('pushover')
-    pushover.pushMessage = Mock()
-    sys.modules['pushover'] = pushover
-try:
     from PySide6.QtGui import QGuiApplication
 except ImportError:
     pyside = types.ModuleType('PySide6')
@@ -54,7 +48,7 @@ class EntryPointCoverageTests(unittest.TestCase):
             patch.object(entry, 'Tk', return_value=self.root),
             patch.object(entry, 'QGuiApplication', return_value=self.qt),
             patch.object(entry, 'Display', return_value=self.prog),
-            patch.object(entry.pushover, 'pushMessage', create=True),
+            patch.object(entry, 'push_message'),
             contextlib.redirect_stdout(self.output),
             contextlib.redirect_stderr(self.err),
         ]
@@ -111,16 +105,16 @@ class EntryPointCoverageTests(unittest.TestCase):
     def test_no_pushover_and_default_reset(self):
         self.run_app('--no-pushover')
         self.assertFalse(Vars.PUSHOVER_ENABLED)
-        entry.pushover.pushMessage.assert_not_called()
+        entry.push_message.assert_not_called()
         self.root.mainloop.assert_called_once()
         self.run_app()
         self.assertTrue(Vars.PUSHOVER_ENABLED)
-        entry.pushover.pushMessage.assert_called_once()
+        entry.push_message.assert_called_once()
 
     def test_missing_pushover_allows_startup(self):
-        with patch.object(entry, 'pushover', None):
+        with patch.object(entry, 'application_token', return_value=''):
             self.run_app()
-        self.assertFalse(Vars.PUSHOVER_ENABLED)
+        self.assertTrue(Vars.PUSHOVER_ENABLED)
         self.root.mainloop.assert_called_once()
         self.root.destroy.assert_called_once()
 

@@ -10,18 +10,13 @@ from seasonal_scheduler import should_animate, maintain_season, update_animation
 
 class SchedulerTests(unittest.TestCase):
     def test_missing_pushover_preserves_maintenance(self):
-        import runpy
-        import sys
-        import seasonal_scheduler
-        with patch.dict(sys.modules, {'pushover': None}):
-            self.assertIsNone(runpy.run_path(seasonal_scheduler.__file__)['pushover'])
         now = datetime(2026, 1, 20, Vars.REBOOT_HOUR, tzinfo=timezone.utc)
         c = SimpleNamespace(seasons=Mock(), autoSunSetRise=True, animate=False,
                             sunriseHour=6, sunriseMinute=0, sunsetHour=18, sunsetMinute=0,
                             setAnimation=Mock(), syncer=None, lastFileOpened='old.hol', openFile=Mock())
         c.seasons.get_file_name_and_actual.return_value = ('new.hol', None)
         c.seasons.print.return_value = 'Holiday'
-        with patch('seasonal_scheduler.pushover', None), \
+        with patch('push_notifications.import_module', side_effect=ImportError), \
              patch.object(Vars, 'PUSHOVER_ENABLED', True), \
              patch.object(Vars, 'START_TIMESTAMP', now - timedelta(days=Vars.REBOOT_DAYS)), \
              patch('seasonal_scheduler.os.uname', return_value=SimpleNamespace(release='rpi', version='Debian', machine='aarch64')), \
@@ -29,13 +24,23 @@ class SchedulerTests(unittest.TestCase):
              patch('seasonal_scheduler.os.path.getmtime', return_value=now.timestamp()), \
              patch('seasonal_scheduler.os.execv') as restart:
             maintain_season(c, now, 'token', Mock())
-            reboot.assert_called_once_with(['sudo', 'reboot'])
+            reboot.assert_called_once_with(['/usr/bin/sudo', '/usr/sbin/reboot'])
             maintain_season(c, now.replace(hour=12), 'token', Mock())
             c.openFile.assert_called_once_with('new.hol', holActual=None)
             maintain_season(c, now.replace(hour=13), 'token', Mock())
             self.assertEqual(restart.call_count, 2)
             update_animation(c, now.replace(hour=19), 'token')
             c.setAnimation.assert_called_once_with(True)
+
+    def test_backend_exit_preserves_animation(self):
+        c = SimpleNamespace(autoSunSetRise=True, animate=False, seasons=None,
+                            sunriseHour=6, sunriseMinute=0, sunsetHour=18, sunsetMinute=0,
+                            setAnimation=Mock())
+        backend = Mock()
+        backend.pushMessage.side_effect = SystemExit(255)
+        with patch.object(Vars, "PUSHOVER_ENABLED", True), patch("push_notifications.import_module", return_value=backend):
+            update_animation(c, datetime(2026, 1, 1, 19), "test-token")
+        c.setAnimation.assert_called_once_with(True)
 
     def test_sun_boundaries(self):
         for hour, minute, expected in [(6, 29, True), (6, 30, True), (6, 31, False), (18, 14, False), (18, 15, True), (23, 0, True)]:
@@ -46,7 +51,7 @@ class SchedulerTests(unittest.TestCase):
         c = SimpleNamespace(autoSunSetRise=True, animate=False, seasons=None,
                             sunriseHour=6, sunriseMinute=0, sunsetHour=18, sunsetMinute=0,
                             setAnimation=Mock())
-        with patch('seasonal_scheduler.pushover.pushMessage', create=True) as notify:
+        with patch('seasonal_scheduler.push_message', create=True) as notify:
             update_animation(c, datetime(2026, 1, 1, 19), 'test-token')
         c.setAnimation.assert_called_once_with(True)
         notify.assert_called_once()
@@ -57,12 +62,16 @@ class SchedulerTests(unittest.TestCase):
         with patch.object(Vars, 'START_TIMESTAMP', now - timedelta(days=Vars.REBOOT_DAYS)), \
              patch('seasonal_scheduler.os.uname', return_value=SimpleNamespace(release='rpi', version='Debian', machine='aarch64')), \
              patch('seasonal_scheduler.call') as reboot, \
-             patch('seasonal_scheduler.pushover.pushMessage', create=True) as notify:
+             patch('seasonal_scheduler.push_message', create=True) as notify:
             maintain_season(c, now, 'test-token', Mock())
-            reboot.assert_called_once_with(['sudo', 'reboot'])
+            reboot.assert_called_once_with(['/usr/bin/sudo', '/usr/sbin/reboot'])
             notify.assert_called_once()
             reboot.reset_mock()
             maintain_season(c, now, '', Mock())
+            reboot.assert_called_once_with(['/usr/bin/sudo', '/usr/sbin/reboot'])
+            reboot.reset_mock()
+            with patch('seasonal_scheduler.os.uname', return_value=SimpleNamespace(release='generic', version='Debian', machine='aarch64')):
+                maintain_season(c, now, '', Mock())
             reboot.assert_not_called()
 
     def test_disabled_notifications_preserve_maintenance(self):
@@ -78,9 +87,9 @@ class SchedulerTests(unittest.TestCase):
              patch('seasonal_scheduler.call') as reboot, \
              patch('seasonal_scheduler.os.path.getmtime', return_value=now.timestamp()), \
              patch('seasonal_scheduler.os.execv') as restart, \
-             patch('seasonal_scheduler.pushover.pushMessage', create=True) as notify:
+             patch('seasonal_scheduler.push_message', create=True) as notify:
             maintain_season(c, now, 'token', Mock())
-            reboot.assert_called_once_with(['sudo', 'reboot'])
+            reboot.assert_called_once_with(['/usr/bin/sudo', '/usr/sbin/reboot'])
             maintain_season(c, now.replace(hour=12), 'token', Mock())
             c.openFile.assert_called_once_with('new.hol', holActual=None)
             maintain_season(c, now.replace(hour=13), 'token', Mock())
@@ -101,7 +110,7 @@ class SeasonalRecoveryTests(unittest.TestCase):
                             ('PUSHOVER_ENABLED', True)]:
             p = patch.object(Vars, name, value)
             p.start(); self.addCleanup(p.stop)
-        for name in ('call', 'os.execv', 'pushover.pushMessage', 'print_exception', 'os.path.getmtime'):
+        for name in ('call', 'os.execv', 'push_message', 'print_exception', 'os.path.getmtime'):
             p = patch('seasonal_scheduler.' + name, create=True)
             setattr(self, name.split('.')[-1], p.start()); self.addCleanup(p.stop)
 
@@ -113,7 +122,7 @@ class SeasonalRecoveryTests(unittest.TestCase):
         self.call.assert_not_called()
         dialog.side_effect = RuntimeError('display unavailable')
         maintain_season(self.controller, self.now, 'token', dialog)
-        self.call.assert_called_once_with(['sudo', 'reboot'])
+        self.call.assert_called_once_with(['/usr/bin/sudo', '/usr/sbin/reboot'])
         self.call.side_effect = OSError('reboot failed')
         with self.assertRaises(SystemExit) as exc:
             maintain_season(self.controller, self.now, 'token', dialog)
@@ -128,8 +137,8 @@ class SeasonalRecoveryTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as exc:
                 maintain_season(self.controller, now, 'token', Mock())
         self.assertEqual(exc.exception.code, 255)
-        self.pushMessage.assert_called_once()
-        self.call.assert_called_once_with(['sudo', 'reboot'])
+        self.push_message.assert_called_once()
+        self.call.assert_called_once_with(['/usr/bin/sudo', '/usr/sbin/reboot'])
 
     def test_restart_notifications(self):
         old = Vars.START_TIMESTAMP.timestamp() - 1
@@ -137,11 +146,11 @@ class SeasonalRecoveryTests(unittest.TestCase):
         for times, reason in [([new, old], 'script has changed'), ([old, new], 'season.json has changed')]:
             with self.subTest(reason=reason):
                 self.getmtime.side_effect = times
-                self.pushMessage.reset_mock(); self.execv.reset_mock()
+                self.push_message.reset_mock(); self.execv.reset_mock()
                 maintain_season(self.controller, self.now, 'token', Mock())
                 self.execv.assert_called_once()
-                self.pushMessage.assert_called_once()
-                self.assertIn(reason, self.pushMessage.call_args.args[0])
+                self.push_message.assert_called_once()
+                self.assertIn(reason, self.push_message.call_args.args[0])
         self.call.assert_not_called()
 
     def test_noon_sync_and_unchanged_playlist(self):
@@ -153,14 +162,14 @@ class SeasonalRecoveryTests(unittest.TestCase):
         noon = self.now.replace(hour=12)
         maintain_season(c, noon, 'token', Mock())
         c.openFile.assert_called_once_with('local.hol', holActual=actual)
-        self.pushMessage.assert_called_once()
-        c.lastFileOpened = 'local.hol'; c.openFile.reset_mock(); self.pushMessage.reset_mock()
+        self.push_message.assert_called_once()
+        c.lastFileOpened = 'local.hol'; c.openFile.reset_mock(); self.push_message.reset_mock()
         maintain_season(c, noon, 'token', Mock())
-        c.openFile.assert_not_called(); self.pushMessage.assert_not_called()
+        c.openFile.assert_not_called(); self.push_message.assert_not_called()
         self.getmtime.return_value = self.now.timestamp()
         maintain_season(c, noon, '', Mock())
         c.openFile.assert_called_once_with('local.hol', holActual=actual)
-        self.pushMessage.assert_not_called()
+        self.push_message.assert_not_called()
 
     def test_no_seasons(self):
         self.controller.seasons = None

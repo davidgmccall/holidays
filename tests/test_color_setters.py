@@ -5,11 +5,6 @@ import types
 import unittest
 from unittest.mock import Mock, call
 
-if 'pushover' not in sys.modules:
-    try:
-        import pushover
-    except ImportError:
-        sys.modules['pushover'] = types.ModuleType('pushover')
 os.environ.setdefault('PUSHOVER_APP_TOKEN', '')
 
 from display import Display

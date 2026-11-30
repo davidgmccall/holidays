@@ -6,7 +6,7 @@ import socket
 import sys
 from tkinter import Tk
 
-from seasonal_scheduler import pushover
+from push_notifications import application_token, push_message
 
 # just to get individual screen sizes
 from PySide6.QtGui import QGuiApplication  # pylint: disable=no-name-in-module
@@ -18,7 +18,7 @@ from regexp import RegexEqual
 from seasons import Seasons
 from syncer import Syncer
 
-__version__ = "1.0.4"
+__version__ = "1.0.5"
 
 try:
     import gpiozero  # pylint: disable=unused-import,import-error
@@ -42,7 +42,7 @@ def main(argv=None):
     root = Tk()
 
     # defaults
-    Vars.PUSHOVER_ENABLED = pushover is not None
+    Vars.PUSHOVER_ENABLED = True
     seasonPath = None
     holFileName = None
     holActual = None
@@ -375,10 +375,9 @@ def main(argv=None):
     root.protocol("WM_DELETE_WINDOW", prog.quit)
 
     if Vars.PUSHOVER_ENABLED:
-        pushover.pushMessage(
+        push_message(
             f"{socket.gethostname()} holiday display starting",
-            app_token="abvi38u9ov75uvsd77h6zueztz3vbo",
-            exit_too_many_duplicates=False,
+            app_token=application_token(),
         )
 
     if not prog.animate:

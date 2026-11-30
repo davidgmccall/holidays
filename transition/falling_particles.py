@@ -47,7 +47,8 @@ class FallingParticles(Transition):
                 if (
                     not x in self._falling
                     and not (x, 0) in self._fallen
-                    and random.randint(0, 100) >= 50
+                    # Visual animation only; not security-sensitive
+                    and random.randint(0, 100) >= 50  # nosec B311
                 ):
                     self._falling[x] = -Vars.GRID_Y_STEP_HEIGHT
                     self._flakes[x] = self._makeParticle()
