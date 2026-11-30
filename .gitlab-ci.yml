@@ -1,0 +1,26 @@
+stages:
+  - test
+
+tests:
+  stage: test
+  parallel:
+    matrix:
+      - PYTHON_VERSION: ['3.13', '3.14']
+  image: python:${PYTHON_VERSION}-bookworm
+  before_script:
+    - apt-get update
+    - apt-get install -y --no-install-recommends xvfb xauth fonts-dejavu-core libgl1 libegl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-xinerama0 libxcb-icccm4 libxcb-keysyms1 libxcb-render-util0 libxcb-image0
+    - python -m pip install -r requirements-dev.txt
+  script:
+    - bash ci-tests.bash
+  artifacts:
+    when: always
+    name: coverage-python-${PYTHON_VERSION}
+    paths:
+      - htmlcov/
+      - coverage.xml
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage.xml
+    expire_in: 1 week
