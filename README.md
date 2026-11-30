@@ -205,7 +205,18 @@ The `left` and `right` roles support paired displays. Configure the pins for you
 
 ### Pushover
 
-The custom `pushover.py` module is not bundled and is not required. Use the shared Pushover v1.0.0 module on the Python search path and set `PUSHOVER_APP_TOKEN` privately in the environment before launch. Without a token, notifications are skipped; missing modules and notification failures do not interrupt display maintenance. The enable flag represents user preference, not backend availability. Use `--no-pushover` to disable notifications explicitly even when the module is installed.
+Pushover is optional and is not bundled with Holiday Display. Version 1.1.0 of the [Pushover distribution](https://github.com/davidgmccall/pushover) supports standard installation. Install a verified wheel from the project releases with the same Python interpreter as the display, or use a reviewed editable checkout:
+
+```bash
+python3 -m pip install /path/to/dgm_pushover-1.1.0-py3-none-any.whl
+# Alternative for development (use instead of the wheel):
+# python3 -m pip install -e /path/to/pushover
+export PUSHOVER_CONFIG_FILE="/absolute/private/path/pushover_secrets.py"
+```
+
+Set `PUSHOVER_APP_TOKEN` privately in the launch environment to the configured Holiday Display application token or alias. The example configuration path can be changed to the location of your trusted private file. Keep credentials outside Git. Standard installation removes the need for a custom `PYTHONPATH` or legacy `local-pushover.pth` file.
+
+Without an application token, notifications are skipped; missing modules and notification failures do not interrupt display maintenance. The enable flag represents user preference, not backend availability. Use `--no-pushover` to disable notifications explicitly even when the module is installed.
 
 ## Testing and coverage
 
