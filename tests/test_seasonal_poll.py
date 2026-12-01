@@ -35,17 +35,15 @@ class SeasonalPollTests(unittest.TestCase):
     def test_noon_unchanged_playlist(self):
         self.c.lastFileOpened = 'today.hol'
         self.c.poll(); self.c.openFile.assert_not_called()
-    def test_restart_when_script_or_seasons_changes(self):
+    def test_playback_poll_does_not_check_source_or_seasons_config(self):
         self.now = self.now.replace(hour=13)
-        self.getmtime.side_effect = [self.start.timestamp()+1, self.start.timestamp()-1]
-        self.c.poll(); self.execv.assert_called_once()
-        self.execv.reset_mock()
-        self.getmtime.side_effect = [self.start.timestamp()-1, self.start.timestamp()+1]
-        self.c.poll(); self.execv.assert_called_once()
-    def test_restart_failure_reports_error(self):
-        self.now = self.now.replace(hour=13)
-        self.getmtime.side_effect = OSError('missing file')
-        self.c.poll(); self.showerror.assert_called_once(); self.execv.assert_not_called()
+        self.getmtime.side_effect = OSError('unexpected file check')
+        self.c.poll()
+        self.getmtime.assert_not_called()
+        self.execv.assert_not_called()
+        self.showerror.assert_not_called()
+        self.call.assert_not_called()
+
     def test_weather_refresh_and_sunset_activation(self):
         self.c.seasons = None
         self.c.lastSunSetRiseGet = None

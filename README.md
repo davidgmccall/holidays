@@ -3,15 +3,15 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 <!-- phase-15b.2-verification:start -->
-![Application version](https://img.shields.io/badge/application%20version-1.0.5-blue)
-![Recorded Python tests](https://img.shields.io/badge/recorded%20Python%20tests-855%20passing-brightgreen)
+![Application version](https://img.shields.io/badge/application%20version-1.0.6-blue)
+![Recorded Python tests](https://img.shields.io/badge/recorded%20Python%20tests-882%20passing-brightgreen)
 ![Recorded Python coverage](https://img.shields.io/badge/recorded%20Python%20coverage-100%25-brightgreen)
 
-Latest recorded local verification (2026-11-30, Python 3.14.4): **855 Python tests passed**, 5,621 executable statements and 1,712 branches, all covered (100%). These are recorded results, not live CI status. See the [changelog](documentation/CHANGELOG.md).
+Latest recorded local verification (2026-11-30, Python 3.14.4): **882 Python tests passed (no skips)**, 5,788 executable statements and 1,764 branches, all covered (100%). These are recorded results, not live CI status. See the [changelog](documentation/CHANGELOG.md).
 <!-- phase-15b.2-verification:end -->
 
 <!-- phase-15b.3-release:start -->
-**Release candidate:** `1.0.5` (not yet published). See [release preparation](documentation/RELEASE-15b.3.md).
+**Release candidate:** `1.0.6`. See the [changelog](documentation/CHANGELOG.md).
 <!-- phase-15b.3-release:end -->
 
 Holiday Display is a Python desktop application for creating, editing and playing animated holiday and seasonal displays. Build reusable playlists of images, videos, animated text and holiday countdowns, then play them in a window or on a dedicated portrait-oriented display.
@@ -58,7 +58,7 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-Runtime dependencies include Pillow, OpenCV, python-dateutil, Pydantic 2, Requests and PySide6. Tkinter is supplied by Python or the operating system. GPIO and Pushover are optional.
+Runtime dependencies include Pillow, OpenCV, python-dateutil, Pydantic 2, Requests, PySide6, Astral and Source Monitor. Tkinter is supplied by Python or the operating system. GPIO and Pushover are optional.
 
 ### Launch the editor
 
@@ -137,6 +137,7 @@ The application accepts the following options (many also support abbreviated for
 | `simulate` | Use simulated synchronization instead of GPIO. |
 | `inpin=NUMBER` / `outpin=NUMBER` | Configure synchronization GPIO pins. |
 | `--no-pushover` | Disable Pushover notifications. |
+| `--no-auto-restart` | Disable source-triggered automatic restart. |
 | `debug` / `trace` | Enable diagnostic output. |
 
 The parser also accepts `grid=w,h`; the current startup code computes the effective grid size from the display dimensions, so the supplied value is not necessarily the actual grid size.
@@ -176,7 +177,15 @@ python holiday_display.py seasons=seasons.json animate noauto --no-pushover
 
 The calendar also supports weekday-based holidays, explicit year-specific dates, date ranges, increments and actual holiday dates for countdowns. Chinese New Year playlists can use year-specific artwork named `chinese_new_year_YYYY_ai.hol`, with `chinese_new_year.hol` as the generic fallback.
 
-Seasonal mode includes scheduled playlist reloads and automatic restart logic. Review `seasonal_scheduler.py` before deploying unattended, particularly its conditional system reboot behavior.
+Seasonal mode includes scheduled playlist reloads. Review `seasonal_scheduler.py` before deploying unattended, particularly its conditional system reboot behavior.
+
+## Automatic source restart
+
+Source Monitor v1.0.0 is installed from the checksum-pinned wheel in `requirements.txt`. Automatic restart is enabled by default, including during paused playback. The monitored sources include the application modules and the active seasonal calendar, when configured.
+
+The application polls selected runtime sources every five seconds, independently of playback, and waits for ten seconds without newly observed changes before restarting. Editable local installations of Pushover and Source Monitor are included when identified through their installation metadata; ordinary wheel installations are not monitored. Tests, caches, private Pushover credentials and unrelated directories are excluded. A failed scan or invalid changed file defers restart until the batch passes preflight. Monitoring is metadata-based and validation does not guarantee successful imports or startup. Use `--no-auto-restart` to disable automatic source-triggered restarts; this does not disable normal scheduled or manual operations.
+
+The current process performs normal display cleanup before replacement, preserving its Python interpreter, command-line arguments and working directory. Changed Python is syntax-checked and changed calendar JSON must be readable and have an object at its root. Save playlist edits first or launch with `--no-auto-restart` while editing; unsaved changes are not automatically saved.
 
 ## Optional integrations
 
@@ -256,6 +265,7 @@ load_hol_json/          JSON playlist loading
 syncer/                 GPIO and simulated synchronization
 seasons.py              Holiday calendar and playlist selection
 seasonal_scheduler.py   Scheduled maintenance and animation policy
+source_watch/           Source monitoring and restart coordination
 weather.py              Asynchronous weather requests
 playlist_json.py        Atomic playlist persistence
 undo_history.py         Undo and redo management
@@ -270,7 +280,7 @@ The included `holiday_edit.bash`, `holiday_fullscreen.bash` and `holiday_test.ba
 
 ## Versioning
 
-The current application version is **1.0.5**; Git release tags are maintained separately. The application prints its version at startup, and the version constant is maintained in `holiday_display.py`. Releases follow semantic versioning: patch releases for fixes, minor releases for compatible features, and major releases for incompatible changes.
+The current application version is **1.0.6**; Git release tags are maintained separately. The application prints its version at startup, and the version constant is maintained in `holiday_display.py`. Releases follow semantic versioning: patch releases for fixes, minor releases for compatible features, and major releases for incompatible changes.
 
 ## Contributing
 

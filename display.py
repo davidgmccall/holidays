@@ -999,8 +999,7 @@ class Display:
 
         local_time = local_now()
         if self.seasons is not None:
-            maintain_season(self, local_time,
-                            PUSHOVER_APP_TOKEN, messagebox.showerror)
+            maintain_season(self, local_time, PUSHOVER_APP_TOKEN)
 
         if self.debugSunSetRise <= local_time:
             self.debugSunSetRise = local_time + timedelta(hours=6)

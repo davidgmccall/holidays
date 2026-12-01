@@ -1,6 +1,8 @@
 #! /usr/bin/env python3
 from bisect import bisect_left
+from contextlib import nullcontext
 import os
+from pathlib import Path
 import re
 import socket
 import sys
@@ -16,9 +18,10 @@ from display import Display
 from global_vars import Vars
 from regexp import RegexEqual
 from seasons import Seasons
+from source_watch import RestartRequest, SourceWatch
 from syncer import Syncer
 
-__version__ = "1.0.5"
+__version__ = "1.0.6"
 
 try:
     import gpiozero  # pylint: disable=unused-import,import-error
@@ -43,6 +46,7 @@ def main(argv=None):
 
     # defaults
     Vars.PUSHOVER_ENABLED = True
+    auto_restart = True
     seasonPath = None
     holFileName = None
     holActual = None
@@ -87,6 +91,8 @@ def main(argv=None):
         if not firstArg:
             if re.match("^-*h(e(l(p)?)?)?$", arg) and not re.match(r".*\.hol$", arg):
                 showHelp = True
+            elif arg == "--no-auto-restart":
+                auto_restart = False
             elif arg in ("--no-pushover", "no-pushover", "nopushover"):
                 Vars.PUSHOVER_ENABLED = False
             elif re.match("^-*fu(l(l(s(c(r(e(e(n)?)?)?)?)?)?)?)?$", arg):
@@ -240,7 +246,7 @@ def main(argv=None):
         print("                   [seasons=path-to-seasons.json]")
         print("                   [+|-###+|-###] [filename.{hol|left|right}]")
         print("                   [simulate] [left] [right] [inpin=#] [outpin=#]")
-        print("                   [debug] [trace] [--no-pushover]\n")
+        print("                   [debug] [trace] [--no-pushover] [--no-auto-restart]\n")
         print(" +|-###+|-### specifies the screen position\n")
 
     print("holiday filename=", holFileName)
@@ -267,6 +273,7 @@ def main(argv=None):
     print("        simulate=", Vars.SIMULATE)
     print("         started=", Vars.START_TIMESTAMP)
     print("        pushover=", Vars.PUSHOVER_ENABLED)
+    print("    auto restart=", auto_restart)
 
     if Vars.INPIN == Vars.OUTPIN:
         ERRORS.append(f"ERROR: INPIN={Vars.INPIN} cannot equal OUTPUT={Vars.OUTPIN}")
@@ -383,10 +390,15 @@ def main(argv=None):
     if not prog.animate:
         root.after(1500, prog.paint)
 
+    restart = RestartRequest(prog, Path(__file__).resolve(), argv[1:])
     try:
-        root.mainloop()
+        with (SourceWatch(root, Path(__file__).resolve().parent,
+                          on_change=restart.request, season_path=seasonPath)
+              if auto_restart else nullcontext()):
+            root.mainloop()
     finally:
         root.destroy()
+    return restart.finish()
 
 
 if __name__ == "__main__":

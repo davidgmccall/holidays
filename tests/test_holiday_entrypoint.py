@@ -2,6 +2,7 @@
 import contextlib
 import io
 import os
+from pathlib import Path
 import sys
 import types
 import unittest
@@ -42,12 +43,14 @@ class EntryPointCoverageTests(unittest.TestCase):
         self.qt.screens.return_value = [screen]
         self.prog = Mock()
         self.prog.animate = True
+        self.prog._shutting_down = self.prog._shutdown_requested = False
         self.output = io.StringIO()
         self.err = io.StringIO()
         self.patches = [
             patch.object(entry, 'Tk', return_value=self.root),
             patch.object(entry, 'QGuiApplication', return_value=self.qt),
             patch.object(entry, 'Display', return_value=self.prog),
+            patch.object(entry, 'SourceWatch'),
             patch.object(entry, 'push_message'),
             contextlib.redirect_stdout(self.output),
             contextlib.redirect_stderr(self.err),
@@ -69,6 +72,7 @@ class EntryPointCoverageTests(unittest.TestCase):
         with patch('tkinter.Tk', return_value=self.root), \
              patch('PySide6.QtGui.QGuiApplication', return_value=self.qt), \
              patch('display.Display', return_value=self.prog), \
+             patch('source_watch.SourceWatch'), \
              patch.object(sys, 'argv', ['holiday_display.py', '--no-pushover']), \
              self.assertRaises(SystemExit) as result:
             runpy.run_path(entry.__file__, run_name='__main__')
@@ -101,6 +105,56 @@ class EntryPointCoverageTests(unittest.TestCase):
         self.root.protocol.assert_called_once_with('WM_DELETE_WINDOW', self.prog.quit)
         self.assertGreater(self.root.bind.call_count, 35)
         self.root.after.assert_not_called()
+        entry.SourceWatch.assert_called_once()
+        self.assertEqual(entry.SourceWatch.call_args.args,
+                         (self.root, Path(entry.__file__).resolve().parent))
+        self.assertIsNone(entry.SourceWatch.call_args.kwargs['season_path'])
+        self.assertTrue(callable(entry.SourceWatch.call_args.kwargs['on_change']))
+        entry.SourceWatch.return_value.__enter__.assert_called_once_with()
+        entry.SourceWatch.return_value.__exit__.assert_called_once_with(None, None, None)
+
+    def test_no_auto_restart_and_default_reset(self):
+        self.run_app('--no-auto-restart', '--no-pushover')
+        entry.SourceWatch.assert_not_called()
+        self.assertIn('auto restart= False', self.output.getvalue())
+        self.run_app('--no-pushover')
+        entry.SourceWatch.assert_called_once()
+        self.assertIn('auto restart= True', self.output.getvalue())
+
+    def test_restart_executes_after_mainloop_and_destroy(self):
+        events = []
+        def mainloop():
+            entry.SourceWatch.call_args.kwargs['on_change'](('display.py',))
+            events.append('mainloop returned')
+        self.root.mainloop.side_effect = mainloop
+        self.prog.quit.side_effect = lambda: events.append('quit')
+        self.root.destroy.side_effect = lambda: events.append('destroy')
+        with patch('source_watch.os.execv', side_effect=lambda *args: events.append('exec')) as execute, \
+             patch('source_watch.push_message'):
+            self.run_app('--no-pushover', 'noauto', 'demo.hol')
+        self.assertEqual(events, ['quit', 'mainloop returned', 'destroy', 'exec'])
+        execute.assert_called_once_with(sys.executable, [sys.executable,
+            str(Path(entry.__file__).resolve()), '--no-pushover', 'noauto', 'demo.hol'])
+        entry.SourceWatch.return_value.__exit__.assert_called_once()
+
+    def test_mainloop_failure_after_request_does_not_exec(self):
+        def mainloop():
+            entry.SourceWatch.call_args.kwargs['on_change'](('display.py',))
+            raise RuntimeError('event loop failed')
+        self.root.mainloop.side_effect = mainloop
+        with patch('source_watch.os.execv') as execute, \
+             self.assertRaisesRegex(RuntimeError, 'event loop failed'):
+            self.run_app('--no-pushover')
+        self.prog.quit.assert_called_once_with()
+        self.root.destroy.assert_called_once_with()
+        execute.assert_not_called()
+
+    def test_no_auto_restart_disables_seasons_monitoring_too(self):
+        with patch.object(entry.os.path, 'isfile', return_value=True), \
+             patch.object(entry, 'Seasons'):
+            self.run_app('--no-auto-restart', 'seasons=calendar.json', 'demo.hol')
+        entry.SourceWatch.assert_not_called()
+        self.prog.openFile.assert_called_once_with('demo.hol', holActual=None)
 
     def test_no_pushover_and_default_reset(self):
         self.run_app('--no-pushover')
@@ -136,6 +190,7 @@ class EntryPointCoverageTests(unittest.TestCase):
             with self.subTest(args=args), self.assertRaises(SystemExit):
                 self.run_app(*args)
         self.prog.openFile.assert_not_called()
+        entry.SourceWatch.assert_not_called()
 
     def test_explicit_dimensions_and_position(self):
         self.run_app('display=320,180', 'grid=20,20', 'preferred=640,360',
@@ -185,6 +240,7 @@ class EntryPointCoverageTests(unittest.TestCase):
              patch.object(entry, 'Seasons', return_value=season):
             self.run_app('seasons=calendar.json')
         self.prog.openFile.assert_called_once_with('winter.hol', holActual='12/25')
+        self.assertEqual(entry.SourceWatch.call_args.kwargs['season_path'], 'calendar.json')
 
     def test_missing_season_file_is_rejected(self):
         with patch.object(entry.os.path, 'isfile', return_value=False), \
@@ -216,6 +272,7 @@ class EntryPointCoverageTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'loop failed'):
             self.run_app()
         self.root.destroy.assert_called_once()
+        self.assertIs(entry.SourceWatch.return_value.__exit__.call_args.args[0], RuntimeError)
 
     def test_smaller_monitor_and_disabled_flags(self):
         screen = Mock()

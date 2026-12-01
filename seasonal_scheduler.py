@@ -12,7 +12,7 @@ from global_vars import Vars
 from print_exception import print_exception
 
 
-def maintain_season(controller, now, token, showerror):
+def maintain_season(controller, now, token):
     """Reload the seasonal playlist or perform scheduled system maintenance."""
     if controller.seasons is not None:
         # set the season file at noon
@@ -57,44 +57,6 @@ def maintain_season(controller, now, token, showerror):
                         app_token=token,
                     )
                 controller.openFile(seasonsFileName, holActual=seasonsActual)
-        else:
-            try:
-                # first see if the script has changed
-                diff = Vars.START_TIMESTAMP - utc_from_timestamp(os.path.getmtime(sys.argv[0]))
-                if diff.total_seconds() < 0:
-                    if token and Vars.PUSHOVER_ENABLED:
-                        push_message(
-                            f"{socket.gethostname()} Restarting since script has changed",
-                            app_token=token,
-                        )
-                    # Intentional restart of current Python process
-                    os.execv(sys.executable, [sys.executable] + sys.argv)  # nosec B606
-
-                # second see if the seasons.json is new
-                diff = Vars.START_TIMESTAMP - utc_from_timestamp(os.path.getmtime(controller.seasons.full_season_path))
-                if diff.total_seconds() < 0:
-                    if token and Vars.PUSHOVER_ENABLED:
-                        push_message(
-                            f"{socket.gethostname()} Restarting since season.json has changed",
-                            app_token=token,
-                        )
-                    # Intentional restart of current Python process
-                    os.execv(sys.executable, [sys.executable] + sys.argv)  # nosec B606
-            except Exception as exc:
-                try:
-                    print_exception()
-                    showerror(
-                        "Error",
-                        "Restarting\n" + str(exc),
-                    )
-                except Exception:
-                    try:
-                        # Fixed absolute reboot command; no shell
-                        call(["/usr/bin/sudo", "/usr/sbin/reboot"])  # nosec B603
-                    except Exception:
-                        print_exception()
-                        sys.exit(255)
-
 
 
 def should_animate(now, sunrise, sunset):
