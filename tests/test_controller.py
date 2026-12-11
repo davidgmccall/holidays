@@ -112,9 +112,9 @@ class ControllerMore(unittest.TestCase):
         c = self.controller()
         incoming = SimpleNamespace(name='known', duration=0, steps=0)
         outgoing = SimpleNamespace(name='known')
-        c.transInIndex = Mock()
-        c.transOutIndex = Mock()
-        c.transInIndex.get.return_value = c.transOutIndex.get.return_value = 0
+        c.transInName = Mock()
+        c.transOutName = Mock()
+        c.transInName.get.return_value = c.transOutName.get.return_value = 'known'
         c.transInDuration, c.transInSteps = 50, 4
         with patch('display.transIns', [incoming]), patch('display.transOuts', [outgoing]):
             self.assertIs(c.getTransIn(), incoming)
@@ -123,8 +123,8 @@ class ControllerMore(unittest.TestCase):
             c.setTransIn(SimpleNamespace(name='unknown'))
             c.setTransOut(SimpleNamespace(name='unknown'))
             c.setTransOut(None)
-        c.transInIndex.set.assert_not_called()
-        c.transOutIndex.set.assert_not_called()
+        c.transInName.set.assert_not_called()
+        c.transOutName.set.assert_not_called()
 
     def test_missing_holiday_selection_and_about(self):
         c = self.controller()

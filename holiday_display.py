@@ -1,11 +1,19 @@
 #! /usr/bin/env python3
-from bisect import bisect_left
-from contextlib import nullcontext
 import os
-from pathlib import Path
-import re
 import socket
 import sys
+
+# Select a host-local bytecode cache before importing application modules.
+# The environment carries the selected prefix across os.exec* restarts.
+if __name__ == "__main__":
+    sys.pycache_prefix = os.path.abspath(sys.pycache_prefix or os.path.join(
+        os.path.expanduser("~"), ".cache", "holiday-display", "pycache", socket.gethostname()))
+    os.environ["PYTHONPYCACHEPREFIX"] = sys.pycache_prefix
+
+from bisect import bisect_left
+from contextlib import nullcontext
+from pathlib import Path
+import re
 from tkinter import Tk
 
 from push_notifications import application_token, push_message

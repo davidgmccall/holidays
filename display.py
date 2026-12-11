@@ -32,6 +32,7 @@ from tkinter import (
     Canvas,
     Frame,
     IntVar,
+    StringVar,
     Label,
     Menu,
     PanedWindow,
@@ -68,6 +69,11 @@ from print_exception import print_exception
 from playback_completion import should_advance_playlist
 from shift_image import shift_image
 from transition import (
+    DECORATIVE_NAMES,
+    DISTORTION_NAMES,
+    PIXEL_MOSAIC_NAMES,
+    MOTION_NAMES,
+    REVEAL_NAMES,
     Transition,
     transIns,
     transOuts,
@@ -333,13 +339,11 @@ class Display:
         self.cropHeight = IntVar()
         self.cropHeight.set(0)
         self.transInSave = None
-        self.transInIndex = IntVar()
-        self.transInIndex.set(0)
+        self.transInName = StringVar(value="No In")
         self.transInUseOther = BooleanVar()
         self.transInUseOther.set(False)
         self.transOutSave = None
-        self.transOutIndex = IntVar()
-        self.transOutIndex.set(0)
+        self.transOutName = StringVar(value="No Out")
         self.transOutUseOther = BooleanVar()
         self.transOutUseOther.set(False)
 
@@ -2144,8 +2148,7 @@ class Display:
         self._setVideoProperty(cropHeight, 'cropHeight', "setCropHeight", passToDisplayElement)
 
     def getTransIn(self):
-        global transIns
-        ti = transIns[self.transInIndex.get()]
+        ti = {preset.name: preset for preset in transIns}[self.transInName.get()]
         ti.duration = self.transInDuration
         ti.steps = self.transInSteps
         return ti
@@ -2153,14 +2156,11 @@ class Display:
     def _setTransition(self, direction, transition, presets, passToDisplayElement):
         if transition is None:
             return
-        for index, preset in enumerate(presets):
-            if transition.name == preset.name:
-                break
-        else:
+        if transition.name not in {preset.name for preset in presets}:
             return
 
         prefix = "trans" + direction
-        getattr(self, prefix + "Index").set(index)
+        getattr(self, prefix + "Name").set(transition.name)
         setattr(self, prefix + "Duration", transition.duration)
         setattr(self, prefix + "Steps", transition.steps)
         getattr(self, prefix + "UseOther").set(transition.useOther)
@@ -2175,8 +2175,7 @@ class Display:
         self._setTransition("In", transIn, transIns, passToDisplayElement)
 
     def getTransOut(self):
-        global transOuts
-        return transOuts[self.transOutIndex.get()]
+        return {preset.name: preset for preset in transOuts}[self.transOutName.get()]
 
     def setTransOut(self, transOut, passToDisplayElement=True):
         self._setTransition("Out", transOut, transOuts, passToDisplayElement)
@@ -2736,7 +2735,7 @@ class Display:
 
     def _buildTransitionSubmenu(self, menu, label, duration, steps,
                                 queryDuration, querySteps, otherLabel,
-                                useOther, setUseOther, transitions, index, select):
+                                useOther, setUseOther, transitions, selection, select):
         submenu = Menu(menu)
         self.transitionMenu.add_cascade(label=label, menu=submenu)
         submenu.add_command(label="Speed: %d ms" % duration, command=queryDuration)
@@ -2744,9 +2743,36 @@ class Display:
         submenu.add_checkbutton(label=otherLabel, variable=useOther,
                                 command=setUseOther, onvalue=True, offvalue=False)
         submenu.add_separator()
-        for count, transition in enumerate(transitions):
-            submenu.add_radiobutton(label=transition.name, variable=index,
-                                    value=count, command=select)
+        # Use names as stable radio values shared across all effect categories.
+        categories = (
+            ("Basic", ("Fade In", "Fade Out", "Zoom In", "Zoom Out")),
+            ("Scrolling", tuple(f"{heading} {suffix}"
+                                for heading in ("East", "West", "North", "South",
+                                                "North East", "North West",
+                                                "South East", "South West")
+                                for suffix in ("In", "Out"))),
+            ("Geometric Reveals", ("Spiral In", "Spiral Out", *REVEAL_NAMES)),
+            ("Motion", MOTION_NAMES),
+            ("Pixel & Mosaic", ("Random", *PIXEL_MOSAIC_NAMES)),
+            ("Distortion", DISTORTION_NAMES),
+            ("Seasonal", ("Snow", "Autumn Leaves", "Hearts", "Shamrocks",
+                          "Flower Petals", "Christmas Ornaments", *DECORATIVE_NAMES)),
+            ("Other Effects", ()),
+        )
+        category_by_name = {name: category for category, names in categories for name in names}
+        grouped = {category: [] for category, _ in categories}
+        for transition in transitions:
+            options = dict(label=transition.name, variable=selection, value=transition.name, command=select)
+            if transition.isNone:
+                submenu.add_radiobutton(**options)
+            else:
+                grouped[category_by_name.get(transition.name, "Other Effects")].append(options)
+        for category, entries in grouped.items():
+            if entries:
+                effects = Menu(submenu, tearoff=False)
+                submenu.add_cascade(label=category, menu=effects)
+                for options in entries:
+                    effects.add_radiobutton(**options)
         return submenu
 
     def getTransitionsMenu(self, menu):
@@ -2756,13 +2782,13 @@ class Display:
                 menu, "In", self.transInDuration, self.transInSteps,
                 self.queryTransInDuration, self.queryTransInSteps, "With Previous",
                 self.transInUseOther, self.setTransInUseOther, transIns,
-                self.transInIndex, lambda: self.setTransIn(self.getTransIn()),
+                self.transInName, lambda: self.setTransIn(self.getTransIn()),
             )
             self.transOutMenu = self._buildTransitionSubmenu(
                 menu, "Out", self.transOutDuration, self.transOutSteps,
                 self.queryTransOutDuration, self.queryTransOutSteps, "With Next",
                 self.transOutUseOther, self.setTransOutUseOther, transOuts,
-                self.transOutIndex, lambda: self.setTransOut(self.getTransOut()),
+                self.transOutName, lambda: self.setTransOut(self.getTransOut()),
             )
         return self.transitionMenu
 

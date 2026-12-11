@@ -97,7 +97,7 @@ def transition_controller():
     obj.transOutDuration = 200
     obj.transInSteps = 4
     obj.transOutSteps = 5
-    for name in ('transInUseOther', 'transOutUseOther', 'transInIndex', 'transOutIndex'):
+    for name in ('transInUseOther', 'transOutUseOther', 'transInName', 'transOutName'):
         setattr(obj, name, Mock())
     obj.getTransIn = Mock(return_value='in')
     obj.getTransOut = Mock(return_value='out')

@@ -73,6 +73,7 @@ class EntryPointCoverageTests(unittest.TestCase):
              patch('PySide6.QtGui.QGuiApplication', return_value=self.qt), \
              patch('display.Display', return_value=self.prog), \
              patch('source_watch.SourceWatch'), \
+             patch.dict(os.environ), patch.object(sys, 'pycache_prefix', sys.pycache_prefix), \
              patch.object(sys, 'argv', ['holiday_display.py', '--no-pushover']), \
              self.assertRaises(SystemExit) as result:
             runpy.run_path(entry.__file__, run_name='__main__')

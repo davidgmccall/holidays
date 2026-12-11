@@ -4,6 +4,16 @@ __all__ = [
     "FadeIn",
     "FadeOut",
     "Random",
+    "Decorative",
+    "DECORATIVE_NAMES",
+    "Distortion",
+    "DISTORTION_NAMES",
+    "PixelMosaic",
+    "PIXEL_MOSAIC_NAMES",
+    "Motion",
+    "MOTION_NAMES",
+    "Reveal",
+    "REVEAL_NAMES",
     "Scroller",
     "ScrollInEast",
     "ScrollInWest",
@@ -41,6 +51,11 @@ from transition.fade_in import FadeIn
 from transition.fade_out import FadeOut
 from transition.fader import Fader
 from transition.random import Random
+from transition.decorative import Decorative, DECORATIVE_NAMES
+from transition.distortion import Distortion, DISTORTION_NAMES
+from transition.pixel_mosaic import PixelMosaic, PIXEL_MOSAIC_NAMES
+from transition.motion import Motion, MOTION_NAMES
+from transition.reveal import Reveal, REVEAL_NAMES
 from transition.scroll_in_east import ScrollInEast
 from transition.scroll_in_north import ScrollInNorth
 from transition.scroll_in_north_east import ScrollInNorthEast
@@ -96,6 +111,11 @@ transIns = [
     Shamrocks(),
     Petals(),
     Ornaments(),
+    *(Distortion(name=name) for name in DISTORTION_NAMES),
+    *(PixelMosaic(name=name) for name in PIXEL_MOSAIC_NAMES),
+    *(Motion(name=name) for name in MOTION_NAMES),
+    *(Reveal(name=name) for name in REVEAL_NAMES),
+    *(Decorative(name=name) for name in DECORATIVE_NAMES),
 ]
 
 transOuts = [
@@ -127,4 +147,9 @@ transOuts = [
     Shamrocks(direction=Vars.TRANSITION_OUT),
     Petals(direction=Vars.TRANSITION_OUT),
     Ornaments(direction=Vars.TRANSITION_OUT),
+    *(Distortion(name=name, direction=Vars.TRANSITION_OUT) for name in DISTORTION_NAMES),
+    *(PixelMosaic(name=name, direction=Vars.TRANSITION_OUT) for name in PIXEL_MOSAIC_NAMES),
+    *(Motion(name=name, direction=Vars.TRANSITION_OUT) for name in MOTION_NAMES),
+    *(Reveal(name=name, direction=Vars.TRANSITION_OUT) for name in REVEAL_NAMES),
+    *(Decorative(name=name, direction=Vars.TRANSITION_OUT) for name in DECORATIVE_NAMES),
 ]

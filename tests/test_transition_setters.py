@@ -16,7 +16,7 @@ class SharedTransitionSetterTests(unittest.TestCase):
         obj = self.controller()
         for direction in ('In', 'Out'):
             getattr(Display, 'setTrans' + direction)(obj, None)
-            getattr(obj, 'trans' + direction + 'Index').set.assert_not_called()
+            getattr(obj, 'trans' + direction + 'Name').set.assert_not_called()
         obj.callDisplayElementFunc.assert_not_called()
 
     def test_neighbor_dispatch_restores_index_on_failure(self):

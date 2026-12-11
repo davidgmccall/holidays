@@ -102,13 +102,13 @@ class RenderEdges(unittest.TestCase):
             with self.subTest(direction=direction):
                 c = self.controller()
                 prefix = 'trans' + direction
-                for suffix in ('Index', 'UseOther', 'Menu'):
+                for suffix in ('Name', 'UseOther', 'Menu'):
                     setattr(c, prefix + suffix, Mock())
                 c.callDisplayElementFunc = Mock()
                 transition = SimpleNamespace(name=transitions[-1].name,
                                              duration=123, steps=7, useOther=True)
                 getattr(c, 'setTrans' + direction)(transition)
-                getattr(c, prefix + 'Index').set.assert_called_once_with(len(transitions)-1)
+                getattr(c, prefix + 'Name').set.assert_called_once_with(transition.name)
                 self.assertEqual(getattr(c, prefix + 'Duration'), 123)
                 self.assertEqual(getattr(c, prefix + 'Steps'), 7)
                 getattr(c, prefix + 'UseOther').set.assert_called_once_with(True)

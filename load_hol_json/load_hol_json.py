@@ -20,6 +20,11 @@ from transition import (
     FadeOut,
     Fader,
     Random,
+    Reveal, REVEAL_NAMES,
+    Decorative, DECORATIVE_NAMES,
+    Distortion, DISTORTION_NAMES,
+    PixelMosaic, PIXEL_MOSAIC_NAMES,
+    Motion, MOTION_NAMES,
     Scroller,
     ScrollInEast,
     ScrollInNorth,
@@ -69,6 +74,30 @@ def loadTransJson(transJson, direction):
             return Transition()
         case "Snow" | "Autumn Leaves" | "Hearts" | "Shamrocks" | "Flower Petals" | "Christmas Ornaments":
             return ({"Snow": Snow, "Autumn Leaves": AutumnLeaves, "Hearts": Hearts, "Shamrocks": Shamrocks, "Flower Petals": Petals, "Christmas Ornaments": Ornaments}[transJson["name"]])(
+                duration=transJson["duration"],
+                steps=transJson["steps"],
+                useOther=transJson["useOther"],
+                direction=direction,
+            )
+        case name if name in DECORATIVE_NAMES:
+            return Decorative(name=name, duration=transJson["duration"],
+                              steps=transJson["steps"], direction=direction,
+                              useOther=transJson["useOther"])
+        case name if name in DISTORTION_NAMES:
+            return Distortion(name=name, duration=transJson["duration"],
+                              steps=transJson["steps"], direction=direction,
+                              useOther=transJson["useOther"])
+        case name if name in PIXEL_MOSAIC_NAMES:
+            return PixelMosaic(name=name, duration=transJson["duration"],
+                               steps=transJson["steps"], direction=direction,
+                               useOther=transJson["useOther"])
+        case name if name in MOTION_NAMES:
+            return Motion(name=name, duration=transJson["duration"],
+                          steps=transJson["steps"], direction=direction,
+                          useOther=transJson["useOther"])
+        case name if name in REVEAL_NAMES:
+            return Reveal(
+                name=transJson["name"],
                 duration=transJson["duration"],
                 steps=transJson["steps"],
                 useOther=transJson["useOther"],
@@ -374,6 +403,11 @@ def _load_element_transition(element, key, direction, element_index):
 
 
 _KNOWN_TRANSITION_NAMES = frozenset((
+    *DECORATIVE_NAMES,
+    *DISTORTION_NAMES,
+    *PIXEL_MOSAIC_NAMES,
+    *MOTION_NAMES,
+    *REVEAL_NAMES,
     "No Transition", "Snow", "Autumn Leaves", "Hearts", "Shamrocks", "Flower Petals", "Christmas Ornaments", "Random", "Spiral", "Spiral In", "Spiral Out",
     "Fader", "Fade In", "Fade Out", "Zoomer", "Zoom In", "Zoom Out",
     "Scroller", "East In", "West In", "North In", "North West In",
