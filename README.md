@@ -3,7 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 <!-- phase-15b.2-verification:start -->
-![Application version](https://img.shields.io/badge/application%20version-1.0.6-blue)
+![Application version](https://img.shields.io/badge/application%20version-1.1.0-blue)
 ![Recorded Python tests](https://img.shields.io/badge/recorded%20Python%20tests-882%20passing-brightgreen)
 ![Recorded Python coverage](https://img.shields.io/badge/recorded%20Python%20coverage-100%25-brightgreen)
 
@@ -11,7 +11,7 @@ Latest recorded local verification (2026-11-30, Python 3.14.4): **882 Python tes
 <!-- phase-15b.2-verification:end -->
 
 <!-- phase-15b.3-release:start -->
-**Release candidate:** `1.0.6`. See the [changelog](documentation/CHANGELOG.md).
+**Release candidate:** `1.1.0`. See the [changelog](documentation/CHANGELOG.md).
 <!-- phase-15b.3-release:end -->
 
 Holiday Display is a Python desktop application for creating, editing and playing animated holiday and seasonal displays. Build reusable playlists of images, videos, animated text and holiday countdowns, then play them in a window or on a dedicated portrait-oriented display.
@@ -280,7 +280,7 @@ The included `holiday_edit.bash`, `holiday_fullscreen.bash` and `holiday_test.ba
 
 ## Versioning
 
-The current application version is **1.0.6**; Git release tags are maintained separately. The application prints its version at startup, and the version constant is maintained in `holiday_display.py`. Releases follow semantic versioning: patch releases for fixes, minor releases for compatible features, and major releases for incompatible changes.
+The current application version is **1.1.0**; Git release tags are maintained separately. The application prints its version at startup, and the version constant is maintained in `holiday_display.py`. Releases follow semantic versioning: patch releases for fixes, minor releases for compatible features, and major releases for incompatible changes.
 
 ## Contributing
 

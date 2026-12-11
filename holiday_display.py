@@ -29,7 +29,7 @@ from seasons import Seasons
 from source_watch import RestartRequest, SourceWatch
 from syncer import Syncer
 
-__version__ = "1.0.6"
+__version__ = "1.1.0"
 
 try:
     import gpiozero  # pylint: disable=unused-import,import-error

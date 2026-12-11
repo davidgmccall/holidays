@@ -1,5 +1,19 @@
 # Holiday Display changelog
 
+## 1.1.0 (release candidate)
+
+### Transitions and interface
+
+- Add geometric reveals, additional wipes, pixel and mosaic effects, motion and distortion transitions.
+- Add Starburst, Fireworks, Confetti and Snowflake Sparkle effects, including neighboring-image support.
+- Organize the incoming and outgoing transition menus into categories while retaining name-based selection and existing playlist compatibility.
+- Extend both comprehensive transition demos and provide dedicated effect-family demos.
+- Isolate Python bytecode caches from the shared source directory and add a public launcher to improve restart reliability.
+
+### Recorded verification
+
+Phase 17fa: 925 tests passed with zero skips, including the six offline integration tests against the independently released Pushover v1.0.0 source. All 6,214 statements and 1,870 branches were covered. Visual review passed. The transition checkpoint `fd43aa1cd42140fedcfc006eaea361e6952ca6d2` passed both Python 3.13 and 3.14 matrices on GitHub and GitLab. The version-only release commit requires its own regression and hosted CI verification before tagging. Raspberry Pi performance and hardware-specific behavior were not independently verified for this release. Historical documentation excluded from the transition checkpoint remains untracked.
+
 ## 1.0.6 (release candidate)
 
 - Use the released, checksum-pinned Source Monitor v1.0.0; keep Pushover v1.1.0 optional.
